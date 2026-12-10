@@ -25,7 +25,7 @@ assert.ok(pkg.keywords.includes("magpie-plugin"));
 assert.ok(pkg.keywords.includes("provider"));
 assert.ok(pkg.magpie?.name?.includes("Croli"));
 assert.match(pkg.magpie?.icon ?? "", /^https:\/\//);
-assert.ok(fs.statSync(path.join(root, "croli-icon.svg")).size > 500);
+assert.ok(fs.statSync(path.join(root, "croli-icon.png")).size > 500);
 
 const sample = parseConnection(
   "http://127.0.0.1:18616/r/checkroute/v1 | check-key-123456",

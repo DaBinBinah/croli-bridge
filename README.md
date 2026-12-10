@@ -1,3 +1,5 @@
+<img src="croli-icon.png" width="96" alt="croli-bridge logo">
+
 # croli-bridge
 
 **GitHub：[DaBinBinah/croli-bridge](https://github.com/DaBinBinah/croli-bridge)**

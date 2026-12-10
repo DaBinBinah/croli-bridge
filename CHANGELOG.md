@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- New logo.
+
 ## 0.1.5
 
 - Follow Croli 0.0.22's desktop User-Agent.
