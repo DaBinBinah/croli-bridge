@@ -197,6 +197,11 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
   const cardActions = ctx?.magpie?.cardActions === true;
   const autoFirstChat = () => option("auto_first_chat", true);
   const freeTrialOnly = () => option("free_trial_only", true);
+  const autoCheckin = () => option("auto_checkin", true);
+  const autoDailyNext = new Map();
+  const AUTO_DAILY_OK_MS = 3 * 60 * 60 * 1000;
+  const AUTO_DAILY_RETRY_MS = 30 * 60 * 1000;
+  const now = options.now ?? Date.now;
 
   const discoveryOptions = (auth, extraConnections = []) => ({
     auth,
@@ -527,6 +532,25 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
     return combineDailyResults(checkin, firstChat);
   };
 
+  // Magpie 自己的每日签到开关默认是关的，所以聊天时顺带签一次：
+  // 不等结果、不影响聊天；已签过只会得到“今日已签”。
+  const autoDailyOnChat = (auth) => {
+    if (!autoCheckin()) return;
+    const account = accountFromAuth(auth);
+    if (!account?.accessToken) return;
+    const uid = account.uid || "unknown";
+    const at = now();
+    if (at < (autoDailyNext.get(uid) ?? 0)) return;
+    autoDailyNext.set(uid, at + AUTO_DAILY_RETRY_MS);
+    void dailyForAuth(auth)
+      .then((result) => {
+        if (result?.outcome !== "failed") {
+          autoDailyNext.set(uid, at + AUTO_DAILY_OK_MS);
+        }
+      })
+      .catch(() => {});
+  };
+
   const cloudForAuth = async (auth, extra = {}) => {
     const account = accountFromAuth(auth);
     if (!account?.accessToken) {
@@ -777,6 +801,14 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
           placement: "top",
         },
         {
+          key: "auto_checkin",
+          label: "聊天时自动每日签到",
+          description:
+            "每天第一次通过本插件聊天时，在后台自动签到（+100 积分），不需要打开 Magpie 的每日签到开关；不影响聊天本身。",
+          default: true,
+          placement: "top",
+        },
+        {
           key: "auto_first_chat",
           label: "自动领取每日首次对话",
           description:
@@ -944,6 +976,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
             apiKey: connection.apiKey,
             async fetch(input, init) {
               await ensureFreeQuota(auth);
+              autoDailyOnChat(auth);
               try {
                 const response = await fetchImpl(input, init);
                 if (response.status === 401 || response.status === 403) {
@@ -1007,6 +1040,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
           apiKey: cloud.apiKey,
           async fetch(input, init) {
             await ensureFreeQuota(auth);
+            autoDailyOnChat(auth);
             let current = cloud;
             try {
               current = await cloudForAuth(auth);

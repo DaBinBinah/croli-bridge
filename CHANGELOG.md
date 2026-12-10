@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- New option `auto_checkin` (on by default): the first chat of the day checks in and claims the first-chat reward in the background, so it works without turning on Magpie's own daily check-in switch. It never delays or fails the chat; a failed attempt is retried after 30 minutes.
+
 ## 0.1.2
 
 - Added the `croli-bridge` npm keyword so `keywords:croli-bridge` finds the package in Magpie's plugin search.

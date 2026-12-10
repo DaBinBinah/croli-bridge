@@ -1412,3 +1412,147 @@ test("daily check-in also claims the per-account first-chat reward", async () =>
   assert.match(result.message, /签到成功，\+100 积分/);
   assert.match(result.message, /每日首次对话奖励已领取，\+200 积分/);
 });
+
+function autoCheckinHarness({ autoCheckin, failCheckin = false } = {}) {
+  const dirs = tempDirs();
+  const sub = `user_auto_checkin_${Math.random().toString(36).slice(2)}`;
+  const state = { chats: 0, checkins: 0, events: 0, asks: 0, clock: 1_000_000 };
+  const json = (body) =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  const fetchImpl = async (url) => {
+    const address = String(url);
+    if (address.endsWith("/models")) return json({ data: [{ id: "gpt-6.1-sol" }] });
+    if (address === "https://ds.croli.net/credits/v1/ops/checkin") {
+      state.checkins += 1;
+      return json({
+        alreadyCheckedIn: false,
+        creditsAwarded: 100,
+        streak: { current: 1, longest: 1 },
+      });
+    }
+    if (address === "https://ds.croli.net/credits/v1/ops/events") {
+      state.events += 1;
+      return json({ accepted: true, autoGrantedCredits: 200 });
+    }
+    if (address === "https://ds.croli.net/credits/v1/ops/home") {
+      state.asks += 1;
+      if (failCheckin) throw new Error("network down");
+      const task = (id, key, done, credits) => ({
+        id,
+        key,
+        status: done ? "claimed" : "in_progress",
+        progress: done ? 1 : 0,
+        target: 1,
+        ...(key === "daily-first-chat"
+          ? { claimMode: "auto", periodKey: "2026-12-10" }
+          : {}),
+        milestones: [{ index: 0, status: done ? "claimed" : "locked", credits }],
+      });
+      return json({
+        enabled: true,
+        programs: [
+          {
+            id: 1,
+            key: "daily",
+            status: "active",
+            tasks: [
+              task(1, "daily-checkin", state.checkins > 0, 100),
+              task(2, "daily-first-chat", state.events > 0, 200),
+            ],
+          },
+        ],
+      });
+    }
+    if (isCreditsRequest(address)) return json({ balance: 5000, trial: null });
+    if (address.endsWith("/chat/completions")) {
+      state.chats += 1;
+      return cloudOKResponse();
+    }
+    throw new Error(`unexpected request: ${address}`);
+  };
+  const values = { free_trial_only: false, auto_checkin: autoCheckin };
+  const pluginPromise = CroliLocalPlugin(
+    { magpie: { option: (_provider, key) => values[key] } },
+    {
+      env: {},
+      magpieConfigDir: dirs.magpie,
+      croliDataDir: dirs.croli,
+      processCandidates: [],
+      fetchImpl,
+      now: () => state.clock,
+    },
+  );
+  const auth = {
+    access: KEY,
+    uid: sub,
+    metadata: {
+      baseURL: BASE,
+      croliUserId: sub,
+      croliAccessToken: accountToken(sub),
+      croliExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    },
+  };
+  const chat = async () => {
+    const plugin = await pluginPromise;
+    const loader = await plugin.auth.loader(async () => auth);
+    const response = await loader.fetch(`${BASE}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: '{"model":"gpt-6.1-sol"}',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return response;
+  };
+  return { state, chat };
+}
+
+test("the first chat checks in on its own, and later chats do not ask again", async () => {
+  const { state, chat } = autoCheckinHarness();
+
+  assert.equal((await chat()).status, 200);
+  assert.equal(state.checkins, 1);
+  assert.equal(state.events, 1);
+  const asked = state.asks;
+
+  assert.equal((await chat()).status, 200);
+  state.clock += 2 * 60 * 60 * 1000;
+  assert.equal((await chat()).status, 200);
+  assert.equal(state.chats, 3);
+  assert.equal(state.asks, asked);
+
+  state.clock += 2 * 60 * 60 * 1000;
+  await chat();
+  assert.ok(state.asks > asked);
+  assert.equal(state.checkins, 1);
+  assert.equal(state.events, 1);
+});
+
+test("auto_checkin off leaves the check-in to Magpie", async () => {
+  const { state, chat } = autoCheckinHarness({ autoCheckin: false });
+
+  assert.equal((await chat()).status, 200);
+  assert.equal(state.chats, 1);
+  assert.equal(state.asks, 0);
+  assert.equal(state.checkins, 0);
+});
+
+test("a failed automatic check-in never fails the chat and is retried after 30 minutes", async () => {
+  const { state, chat } = autoCheckinHarness({ failCheckin: true });
+
+  assert.equal((await chat()).status, 200);
+  const asked = state.asks;
+  assert.ok(asked > 0);
+
+  state.clock += 10 * 60 * 1000;
+  assert.equal((await chat()).status, 200);
+  assert.equal(state.asks, asked);
+
+  state.clock += 25 * 60 * 1000;
+  assert.equal((await chat()).status, 200);
+  assert.ok(state.asks > asked);
+  assert.equal(state.chats, 3);
+  assert.equal(state.checkins, 0);
+});
