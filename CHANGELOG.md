@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- A banned Croli account is now reported as banned when the plugin sets up its connection. Before, it was misreported as "Croli 拒绝了插件设备签名", and the plugin could go on to register another device for nothing.
+
 ## 0.1.8
 
 - Clear messages for two common Croli failures: a banned account (`403 User has been banned`) and a Croli gateway outage (HTTP 530), instead of a raw status code.

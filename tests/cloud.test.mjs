@@ -568,3 +568,48 @@ test("the keychain is never touched when reusing the desktop key is switched off
   );
   assert.equal(asked, 0);
 });
+
+test("a banned account is reported as banned and never registers another device", async () => {
+  resetCloudCache();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "croli-banned-"));
+  const desktop = makeDeviceKey();
+  let registrations = 0;
+  const request = async (url) => {
+    const address = String(url);
+    if (address.endsWith("/relay/api/relay/search")) {
+      return jsonResponse(relayPayload());
+    }
+    if (address.endsWith("/v1/models")) {
+      return jsonResponse(
+        { error: { message: "User has been banned (request id: x)" } },
+        403,
+      );
+    }
+    throw new Error(`unexpected cloud request: ${url}`);
+  };
+  const apiRequest = deviceRegistrationApi({
+    onRegister() {
+      registrations += 1;
+    },
+  });
+
+  await assert.rejects(
+    createCloudConnection(
+      { uid: "user_banned", accessToken: "jwt-banned" },
+      {
+        request,
+        apiRequest,
+        deviceKey: desktop.b64,
+        magpieConfigDir: dir,
+        platform: "linux",
+      },
+    ),
+    (error) => {
+      assert.equal(error.code, "CROLI_ACCOUNT_BANNED");
+      assert.equal(error.status, 403);
+      assert.match(error.message, /封禁/);
+      return true;
+    },
+  );
+  assert.equal(registrations, 0);
+});

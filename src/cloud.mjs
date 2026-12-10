@@ -850,6 +850,15 @@ export async function relaySearch(accessToken, options = {}) {
   };
 }
 
+// 账号被 Croli 封禁时网关同样回 403，但换设备、重新注册都没用。
+const bannedProbe = (probe) =>
+  probe?.status === 403 && /\bbanned\b/i.test(String(probe.text ?? ""));
+const accountBanned = () =>
+  new CroliCloudError(
+    "这个 Croli 账号已被 Croli 封禁（User has been banned），插件无法解除。请联系 Croli 官方处理；换一个账号登录可以继续使用。",
+    { code: "CROLI_ACCOUNT_BANNED", status: 403 },
+  );
+
 export async function createCloudConnection(account, options = {}) {
   const token = secret(account?.accessToken);
   if (!token) {
@@ -923,6 +932,7 @@ export async function createCloudConnection(account, options = {}) {
       );
       const probe = await probeCloud(desktopConnection, options);
       if (probe.status === 401) throw tokenExpired();
+      if (bannedProbe(probe)) throw accountBanned();
       if (probe.status !== 403) return remember(desktopConnection);
       // 403 说明这个账号还没有绑定桌面端设备；继续走插件设备注册。
     }
@@ -940,6 +950,7 @@ export async function createCloudConnection(account, options = {}) {
       );
       const probe = await probeCloud(pluginConnection, options);
       if (probe.status === 401) throw tokenExpired();
+      if (bannedProbe(probe)) throw accountBanned();
       if (probe.status !== 403) return remember(pluginConnection);
       throw new CroliCloudError(
         "Croli 已接受账号登录，但仍拒绝插件设备签名。请确认设备没有被 Croli 移除，或先在 Croli 设置里清理旧设备后重试。",
@@ -954,6 +965,7 @@ export async function createCloudConnection(account, options = {}) {
     );
     const probe = await probeCloud(pluginConnection, options);
     if (probe.status === 401) throw tokenExpired();
+    if (bannedProbe(probe)) throw accountBanned();
     if (probe.status !== 403) return remember(pluginConnection);
     throw new CroliCloudError(
       "Croli 拒绝了插件设备签名。这个账号可能已在 Croli 设置里移除该设备；请重新登录这个账号，或清理旧设备后重试。",
