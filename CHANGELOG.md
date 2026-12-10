@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Added the `croli-bridge` npm keyword so `keywords:croli-bridge` finds the package in Magpie's plugin search.
+
 ## 0.1.1
 
 - Local route discovery no longer reads Magpie's `providers.json`: other providers' keys are none of this plugin's business.
