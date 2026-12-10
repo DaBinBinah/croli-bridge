@@ -201,6 +201,9 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
   const autoDailyNext = new Map();
   const AUTO_DAILY_OK_MS = 3 * 60 * 60 * 1000;
   const AUTO_DAILY_RETRY_MS = 30 * 60 * 1000;
+  const AUTO_DAILY_TICK_MS = options.autoDailyTickMs ?? 30 * 60 * 1000;
+  const autoDailyAuths = new Map();
+  let autoDailyTimer = null;
   const now = options.now ?? Date.now;
 
   const discoveryOptions = (auth, extraConnections = []) => ({
@@ -532,13 +535,21 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
     return combineDailyResults(checkin, firstChat);
   };
 
-  // Magpie 自己的每日签到开关默认是关的，所以聊天时顺带签一次：
-  // 不等结果、不影响聊天；已签过只会得到“今日已签”。
-  const autoDailyOnChat = (auth) => {
+  // Magpie 自己的每日签到开关默认是关的，所以插件自己签：
+  // Magpie 一启动就会带着登录态来问模型列表，从那时起记住账号，
+  // 之后每半小时看一眼；已签过只会得到“今日已签”。不等结果，不影响聊天。
+  const autoDaily = (auth) => {
     if (!autoCheckin()) return;
     const account = accountFromAuth(auth);
     if (!account?.accessToken) return;
     const uid = account.uid || "unknown";
+    autoDailyAuths.set(uid, auth);
+    if (!autoDailyTimer && AUTO_DAILY_TICK_MS > 0) {
+      autoDailyTimer = setInterval(() => {
+        for (const known of autoDailyAuths.values()) autoDaily(known);
+      }, AUTO_DAILY_TICK_MS);
+      autoDailyTimer.unref?.();
+    }
     const at = now();
     if (at < (autoDailyNext.get(uid) ?? 0)) return;
     autoDailyNext.set(uid, at + AUTO_DAILY_RETRY_MS);
@@ -546,6 +557,9 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
       .then((result) => {
         if (result?.outcome !== "failed") {
           autoDailyNext.set(uid, at + AUTO_DAILY_OK_MS);
+        } else if (autoDailyAuths.get(uid) === auth) {
+          // 失败的登录态不留着反复用；Magpie 下次带着它来时会重新记住。
+          autoDailyAuths.delete(uid);
         }
       })
       .catch(() => {});
@@ -802,9 +816,9 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
         },
         {
           key: "auto_checkin",
-          label: "聊天时自动每日签到",
+          label: "自动每日签到",
           description:
-            "每天第一次通过本插件聊天时，在后台自动签到（+100 积分），不需要打开 Magpie 的每日签到开关；不影响聊天本身。",
+            "只要 Magpie 开着，插件每天自己在后台签到（+100 积分），不用聊天，也不需要打开 Magpie 的每日签到开关。",
           default: true,
           placement: "top",
         },
@@ -976,7 +990,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
             apiKey: connection.apiKey,
             async fetch(input, init) {
               await ensureFreeQuota(auth);
-              autoDailyOnChat(auth);
+              autoDaily(auth);
               try {
                 const response = await fetchImpl(input, init);
                 if (response.status === 401 || response.status === 403) {
@@ -1040,7 +1054,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
           apiKey: cloud.apiKey,
           async fetch(input, init) {
             await ensureFreeQuota(auth);
-            autoDailyOnChat(auth);
+            autoDaily(auth);
             let current = cloud;
             try {
               current = await cloudForAuth(auth);
@@ -1053,6 +1067,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
       },
       async usage(getAuth) {
         const auth = await getAuth();
+        autoDaily(auth);
         let account = accountFromAuth(auth);
         if (!account?.accessToken) {
           return {
@@ -1148,6 +1163,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
       async models(_provider, { auth } = {}) {
         const fallback = staticModels();
         if (!auth) return fallback;
+        autoDaily(auth);
         const connection = await connectionForAuth(auth);
         if (connection) {
           try {

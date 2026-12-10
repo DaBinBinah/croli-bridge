@@ -1413,7 +1413,7 @@ test("daily check-in also claims the per-account first-chat reward", async () =>
   assert.match(result.message, /每日首次对话奖励已领取，\+200 积分/);
 });
 
-function autoCheckinHarness({ autoCheckin, failCheckin = false } = {}) {
+function autoCheckinHarness({ autoCheckin, failCheckin = false, tickMs = 0 } = {}) {
   const dirs = tempDirs();
   const sub = `user_auto_checkin_${Math.random().toString(36).slice(2)}`;
   const state = { chats: 0, checkins: 0, events: 0, asks: 0, clock: 1_000_000 };
@@ -1483,6 +1483,7 @@ function autoCheckinHarness({ autoCheckin, failCheckin = false } = {}) {
       processCandidates: [],
       fetchImpl,
       now: () => state.clock,
+      autoDailyTickMs: tickMs,
     },
   );
   const auth = {
@@ -1506,8 +1507,37 @@ function autoCheckinHarness({ autoCheckin, failCheckin = false } = {}) {
     await new Promise((resolve) => setTimeout(resolve, 50));
     return response;
   };
-  return { state, chat };
+  const listModels = async () => {
+    const plugin = await pluginPromise;
+    await plugin.provider.models({}, { auth });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  };
+  return { state, chat, listModels };
 }
+
+test("checks in without any chat, as soon as Magpie asks for the models", async () => {
+  const { state, listModels } = autoCheckinHarness();
+
+  await listModels();
+  assert.equal(state.chats, 0);
+  assert.equal(state.checkins, 1);
+  assert.equal(state.events, 1);
+});
+
+test("keeps checking by itself while Magpie stays open", async () => {
+  const { state, listModels } = autoCheckinHarness({ tickMs: 10 });
+
+  await listModels();
+  const asked = state.asks;
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(state.asks, asked);
+
+  state.clock += 4 * 60 * 60 * 1000;
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.ok(state.asks > asked);
+  assert.equal(state.chats, 0);
+  assert.equal(state.checkins, 1);
+});
 
 test("the first chat checks in on its own, and later chats do not ask again", async () => {
   const { state, chat } = autoCheckinHarness();
