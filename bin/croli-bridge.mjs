@@ -15,6 +15,7 @@ const HELP = `croli-bridge — Croli 的 OpenAI 兼容本地代理
   croli-bridge login [--paste]   网页授权登录；--paste 用于远程服务器（粘贴回调地址）
   croli-bridge serve [选项]      启动代理（默认命令）
   croli-bridge status            查看登录状态与积分
+  croli-bridge checkin           立即签到并领取每日首次对话奖励（serve 运行时会每天自动做）
   croli-bridge logout            删除本机保存的登录态
 
 serve 选项：
@@ -91,6 +92,24 @@ async function main() {
     return;
   }
 
+  const checkin = async () => {
+    const auth = await runtime.getAuth();
+    if (!auth) return null;
+    return runtime.hooks.auth.checkin(async () => auth);
+  };
+
+  if (command === "checkin") {
+    const result = await checkin();
+    if (!result) {
+      console.log("未登录。运行 `croli-bridge login`。");
+      process.exitCode = 1;
+      return;
+    }
+    console.log(result.message || result.outcome);
+    if (result.outcome === "failed") process.exitCode = 1;
+    return;
+  }
+
   if (command !== "serve") {
     process.stderr.write(HELP);
     process.exitCode = 2;
@@ -115,6 +134,17 @@ async function main() {
     console.log(`croli-bridge 已启动：http://${host}:${port}/v1`);
     if (!runtime.store.read()) {
       console.log("还没有登录，请先运行 `croli-bridge login`。");
+    }
+    // 每日自动签到：启动时一次，之后每 3 小时看一眼；当天领过了上游会直接说已领取。
+    const autoCheckin = () =>
+      checkin()
+        .then((result) => {
+          if (result?.outcome === "claimed") console.log(result.message);
+        })
+        .catch(() => {});
+    if (env.CROLI_BRIDGE_AUTO_CHECKIN !== "0") {
+      autoCheckin();
+      setInterval(autoCheckin, 3 * 60 * 60 * 1000).unref();
     }
   });
 }
