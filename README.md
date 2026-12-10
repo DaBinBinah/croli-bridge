@@ -1,5 +1,7 @@
 # croli-bridge
 
+**GitHub：[DaBinBinah/croli-bridge](https://github.com/DaBinBinah/croli-bridge)**
+
 这是鳄鱼头 Croli Ai 的反代喜鹊 Magpie 插件，支持 MacOS、Windows、Linux，不用下载客户端，就能代理 token 到 DeepSeekHarness、hermes、Claude Code、CodeX 等终端中使用，并且有每日自动签到。
 
 > 社区项目，不是 Croli 官方出的。走的是 Croli 客户端的私有协议，账号有被限制的可能，自己掂量。
@@ -7,7 +9,7 @@
 ## 怎么装
 
 ```bash
-magpie plugin add github:DaBinBinah/croli-bridge
+magpie plugin add croli-bridge
 ```
 
 装完在 Magpie 的供应商里找到 **Croli Bridge**，点“登录 Croli 账号（网页授权）”，浏览器里点一下 Allow 就好了。模型名是 `croli-bridge/<模型>`，在 Magpie 接好的终端里直接选。
@@ -36,8 +38,8 @@ Magpie 跑在服务器上、没有浏览器？选“粘贴回调地址登录”�
 自带一个 OpenAI 兼容的本地代理，Cherry Studio 之类的客户端可以直接接（需要 Node 22.19+）：
 
 ```bash
-npx github:DaBinBinah/croli-bridge login    # 服务器上加 --paste
-npx github:DaBinBinah/croli-bridge serve
+npx croli-bridge login    # 服务器上加 --paste
+npx croli-bridge serve
 ```
 
 然后把客户端的 Base URL 填成 `http://127.0.0.1:18620/v1`，API Key 随便填。

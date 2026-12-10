@@ -592,13 +592,13 @@ test("a web-only account without a desktop key registers its own chat device", a
   }
 });
 
-test("automatic sign-in imports a verified provider from Magpie", async () => {
-  const dirs = tempDirs([{ id: "crolilocal", name: "CroliLocal", chat: BASE, key: KEY }]);
+test("automatic sign-in imports a verified route from the Croli process", async () => {
+  const dirs = tempDirs();
   const plugin = await CroliLocalPlugin({}, {
     env: {},
     magpieConfigDir: dirs.magpie,
     croliDataDir: dirs.croli,
-    processCandidates: [],
+    processCandidates: [{ baseURL: BASE, apiKey: KEY, source: "process:test" }],
     fetchImpl: fakeFetch(),
   });
   const authorization = await plugin.auth.methods[0].authorize();

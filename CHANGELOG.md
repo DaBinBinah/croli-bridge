@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Local route discovery no longer reads Magpie's `providers.json`: other providers' keys are none of this plugin's business.
+- Standalone proxy: `croli-bridge checkin`, and a daily automatic check-in while `serve` is running.
+
 ## 0.1.0
 
 First release of `croli-bridge`, derived from

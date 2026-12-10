@@ -5,7 +5,7 @@
     "croli-bridge"
   ],
   "summary": {
-    "en": "Croli for Magpie: web sign-in (with paste-callback for remote hosts), automatic device key reuse/registration, per-account signed chat, free-allowance-only guard, credits, daily check-in and first-chat rewards; plus a standalone OpenAI-compatible local proxy (macOS / Windows / Linux).",
-    "zh": "把 Croli 接进 Magpie：网页登录（支持远程服务器粘贴回调）、自动复用或注册设备钥匙、多账号各自签名聊天、免费额度用完即停、积分余额、每日签到与首聊奖励；另带 OpenAI 兼容本地代理（macOS / Windows / Linux）。"
+    "en": "Unofficial Croli (croli.net) provider over the Croli client's private protocol — your Croli account is at your own risk. Web sign-in (OAuth PKCE, or a pasted callback address on a remote host), no Croli desktop app needed: the plugin registers its own per-account device key and signs each request. Live models, streaming and tool calls, free-allowance-only guard, credits card, daily check-in and first-chat reward; also ships a standalone local OpenAI-compatible proxy CLI. macOS / Windows / Linux.",
+    "zh": "非官方 Croli（croli.net）供应商插件，走 Croli 客户端的私有协议，账号风险自负。网页授权登录（OAuth PKCE，远程主机可粘贴回调地址），不需要安装 Croli 桌面端：插件为每个账号注册独立设备钥匙并给每个请求签名。提供实时模型列表、流式与工具调用、只用每日免费额度的保护、积分卡片、每日签到与首次对话奖励，并附带独立的本地 OpenAI 兼容代理 CLI。支持 macOS / Windows / Linux。"
   }
 }

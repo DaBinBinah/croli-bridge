@@ -5,30 +5,31 @@ import os from "node:os";
 import path from "node:path";
 
 import {
+  discoverCandidates,
   parseProcessEnvText,
   readEnvironmentCandidates,
-  readProviderCandidates,
 } from "../src/discovery.mjs";
 
 const BASE = "http://127.0.0.1:18616/r/abc123/v1";
 const KEY = "test-key-123456";
 
-test("reads a loopback provider from Magpie providers.json", () => {
+test("never reads other providers' keys from Magpie's providers.json", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "croli-bridge-magpie-"));
   fs.writeFileSync(
     path.join(dir, "providers.json"),
     JSON.stringify({
-      providers: [
-        { id: "remote", chat: "https://example.com/v1", key: "remote-key-123" },
-        { id: "local", name: "CroliLocal", chat: BASE, key: KEY },
-      ],
+      providers: [{ id: "local", name: "CroliLocal", chat: BASE, key: KEY }],
     }),
   );
 
-  const rows = readProviderCandidates(dir);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].baseURL, BASE);
-  assert.equal(rows[0].apiKey, KEY);
+  const rows = await discoverCandidates({
+    magpieConfigDir: dir,
+    croliDataDir: path.join(dir, "no-croli"),
+    env: {},
+    processCandidates: [],
+    exec: async () => "",
+  });
+  assert.deepEqual(rows, []);
 });
 
 test("reads only complete loopback environment pairs", () => {

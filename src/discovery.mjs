@@ -112,26 +112,6 @@ export function dedupeCandidates(candidates) {
   return out;
 }
 
-export function readProviderCandidates(configDir) {
-  if (!configDir) return [];
-  const data = safeReadJSON(path.join(configDir, "providers.json"));
-  if (!Array.isArray(data?.providers)) return [];
-
-  const out = [];
-  for (const provider of data.providers) {
-    if (!provider || provider.off === true) continue;
-    const baseURL = provider.chat ?? provider.responses ?? provider.api;
-    if (!baseURL) continue;
-    const key =
-      provider.key ||
-      provider.apiKey ||
-      provider.keys?.find((item) => item && item.off !== true)?.key;
-    const item = candidate(baseURL, key, `magpie:${provider.id ?? provider.name ?? "provider"}`);
-    if (item) out.push(item);
-  }
-  return out;
-}
-
 export function readEnvironmentCandidates(env = process.env) {
   const pairs = [
     ["OPENAI_BASE_URL", "OPENAI_API_KEY"],
@@ -301,14 +281,6 @@ export async function readCroliDatabaseCandidates(dataDir) {
   }
 }
 
-function defaultMagpieDirs(options) {
-  return [
-    options.magpieConfigDir,
-    process.env.MAGPIE_CONFIG_DIR,
-    path.join(os.homedir(), ".config", "magpie"),
-  ].filter(Boolean);
-}
-
 function defaultCroliDirs(options) {
   const dirs = [options.croliDataDir, process.env.CROLI_DATA_DIR];
   if (process.env.APPDATA) dirs.push(path.join(process.env.APPDATA, "Croli"));
@@ -322,9 +294,6 @@ function defaultCroliDirs(options) {
 
 export async function discoverCandidates(options = {}) {
   const out = [];
-  for (const dir of defaultMagpieDirs(options)) {
-    out.push(...readProviderCandidates(dir));
-  }
   out.push(...readEnvironmentCandidates(options.env ?? process.env));
   out.push(...readProcessCandidates(options));
 
