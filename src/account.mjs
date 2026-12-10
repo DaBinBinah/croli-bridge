@@ -391,14 +391,14 @@ export async function fetchCroliUserInfo(accessToken, options = {}) {
   return data;
 }
 
-export async function fetchCredits(accessToken, options = {}) {
-  const token = secret(accessToken);
-  if (!token) throw new Error("Croli 登录态没有 access token");
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  if (typeof fetchImpl !== "function") throw new Error("当前环境没有 fetch");
+export const CROLI_CREDITS_BOOTSTRAP_URL =
+  "https://ds.croli.net/credits/v1/account/bootstrap";
 
-  const response = await fetchImpl(CROLI_CREDITS_BALANCE_URL, {
-    method: "GET",
+// 从没打开过官方客户端的新账号还没有积分账户，查余额会得到 404。
+// 官方客户端登录后会先 POST 这个地址开通；这里只在遇到 404 时补这一步。
+async function bootstrapCredits(token, fetchImpl, options) {
+  const response = await fetchImpl(CROLI_CREDITS_BOOTSTRAP_URL, {
+    method: "POST",
     headers: {
       authorization: `Bearer ${token}`,
       accept: "application/json",
@@ -406,6 +406,43 @@ export async function fetchCredits(accessToken, options = {}) {
     },
     signal: AbortSignal.timeout(options.timeoutMs ?? 10000),
   });
+  await response.body?.cancel?.().catch(() => {});
+  return response.ok;
+}
+
+export async function fetchCredits(accessToken, options = {}) {
+  const token = secret(accessToken);
+  if (!token) throw new Error("Croli 登录态没有 access token");
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  if (typeof fetchImpl !== "function") throw new Error("当前环境没有 fetch");
+
+  const readBalance = () =>
+    fetchImpl(CROLI_CREDITS_BALANCE_URL, {
+      method: "GET",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/json",
+        "user-agent": croliUserAgent(options.env),
+      },
+      signal: AbortSignal.timeout(options.timeoutMs ?? 10000),
+    });
+
+  let response = await readBalance();
+  if (response.status === 404) {
+    await response.body?.cancel?.().catch(() => {});
+    const opened = await bootstrapCredits(token, fetchImpl, options).catch(
+      () => false,
+    );
+    if (!opened) {
+      const error = new Error(
+        "这个 Croli 账号还没有开通积分账户，自动开通没有成功；请稍后重新登录，或先在 Croli 官网、客户端登录一次",
+      );
+      error.status = 404;
+      error.code = "CROLI_CREDITS_NOT_READY";
+      throw error;
+    }
+    response = await readBalance();
+  }
   if (!response.ok) {
     const error = new Error(`Croli 积分接口 HTTP ${response.status}`);
     error.status = response.status;

@@ -6,6 +6,7 @@ import path from "node:path";
 
 import {
   CROLI_CREDITS_BALANCE_URL,
+  CROLI_CREDITS_BOOTSTRAP_URL,
   CROLI_TOKEN_URL,
   CROLI_USERINFO_URL,
   decodeJwtPayload,
@@ -386,3 +387,42 @@ test("uses a refresh winner's recovery even when this process sees invalid_grant
   assert.equal(refreshed.refreshToken, "refresh-winner");
 });
 
+
+test("opens the credits account of a new Croli account, then reads its balance", async () => {
+  const token = accountToken("user_new_credits");
+  const calls = [];
+  let opened = false;
+  const credits = await fetchCredits(token, {
+    fetchImpl: async (url, init) => {
+      calls.push(`${init.method} ${url}`);
+      assert.equal(init.headers.authorization, `Bearer ${token}`);
+      if (url === CROLI_CREDITS_BOOTSTRAP_URL) {
+        opened = true;
+        return { ok: true, status: 200, async json() { return {}; } };
+      }
+      if (!opened) return { ok: false, status: 404, async json() { return {}; } };
+      return { ok: true, status: 200, async json() { return { balance: 0 }; } };
+    },
+  });
+  assert.deepEqual(credits, { balance: 0, trial: null });
+  assert.deepEqual(calls, [
+    `GET ${CROLI_CREDITS_BALANCE_URL}`,
+    `POST ${CROLI_CREDITS_BOOTSTRAP_URL}`,
+    `GET ${CROLI_CREDITS_BALANCE_URL}`,
+  ]);
+});
+
+test("says the credits account is not open when Croli refuses to open it", async () => {
+  const token = accountToken("user_refused_credits");
+  let posts = 0;
+  await assert.rejects(
+    fetchCredits(token, {
+      fetchImpl: async (url) => {
+        if (url === CROLI_CREDITS_BOOTSTRAP_URL) posts += 1;
+        return { ok: false, status: url === CROLI_CREDITS_BOOTSTRAP_URL ? 403 : 404 };
+      },
+    }),
+    (error) => error.code === "CROLI_CREDITS_NOT_READY" && error.status === 404,
+  );
+  assert.equal(posts, 1);
+});

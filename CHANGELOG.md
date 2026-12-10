@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- Fix sign-in failing with "Croli 积分接口 HTTP 404" on a new Croli account that never opened the desktop app: the plugin now opens the credit account the way the desktop app does (`POST /credits/v1/account/bootstrap`), then reads the balance.
+
 ## 0.1.6
 
 - New logo.
