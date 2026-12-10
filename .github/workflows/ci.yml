@@ -36,3 +36,6 @@ jobs:
 
       - name: Check
         run: npm run check
+
+      - name: Privacy scan
+        run: npm run privacy

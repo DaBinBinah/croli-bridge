@@ -73,7 +73,7 @@ function deviceRegistrationApi({ onRegister } = {}) {
     const headers = new Headers(init.headers);
     assert.match(
       headers.get("user-agent"),
-      /^Mozilla\/5\.0 .*Croli\/0\.0\.21/,
+      /^Mozilla\/5\.0 .*Croli\/0\.0\.22/,
     );
     if (address.endsWith("/relay/api/device/challenge")) {
       return jsonResponse({ challenge, expiresIn: 120 });
@@ -116,7 +116,7 @@ test("uses the Croli desktop UA system segment for each supported platform", () 
   assert.match(croliUserAgentFor("win32"), /Windows NT 10\.0; Win64; x64/);
   assert.match(croliUserAgentFor("linux"), /X11; Linux x86_64/);
   for (const platform of ["darwin", "win32", "linux"]) {
-    assert.match(croliUserAgentFor(platform), /Croli\/0\.0\.21/);
+    assert.match(croliUserAgentFor(platform), /Croli\/0\.0\.22/);
     assert.match(croliUserAgentFor(platform), /Electron\/44\.0\.0/);
   }
 });
@@ -216,7 +216,7 @@ test("cloud requests carry only Croli gateway headers and the device signature",
   assert.equal(headers.get("authorization"), "Bearer csk_test_key");
   assert.equal(headers.get("content-type"), "application/json");
   assert.equal(headers.get("accept-encoding"), "gzip, deflate, br");
-  assert.match(headers.get("user-agent"), /^Mozilla\/5\.0 .*Croli\/0\.0\.21/);
+  assert.match(headers.get("user-agent"), /^Mozilla\/5\.0 .*Croli\/0\.0\.22/);
   assert.equal(headers.get("accept"), null);
   assert.equal(headers.get("x-stainless-runtime"), null);
   assert.equal(headers.get("x-croli-device-id"), key.deviceId);
@@ -295,7 +295,7 @@ test("exchanges an account JWT for that account's own cloud key", async () => {
   );
   assert.match(
     relayCall.headers.get("user-agent"),
-    /^Mozilla\/5\.0 .*Croli\/0\.0\.21/,
+    /^Mozilla\/5\.0 .*Croli\/0\.0\.22/,
   );
   assert.equal(
     relayCall.headers.get("x-croli-device-id"),
@@ -522,7 +522,7 @@ test("probes the cloud model catalog with the same signature", async () => {
   assert.deepEqual(result.models, [{ id: "gpt-6.1-sol" }]);
   assert.equal(seen.url, "https://ds.croli.net/v1/models");
   assert.equal(seen.headers.get("authorization"), "Bearer csk_test_key");
-  assert.match(seen.headers.get("user-agent"), /^Mozilla\/5\.0 .*Croli\/0\.0\.21/);
+  assert.match(seen.headers.get("user-agent"), /^Mozilla\/5\.0 .*Croli\/0\.0\.22/);
   assert.equal(seen.headers.get("x-croli-device-id"), key.deviceId);
   assert.ok(seen.headers.get("x-croli-signature"));
 });

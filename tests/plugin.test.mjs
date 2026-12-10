@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { CroliBridgePlugin as CroliLocalPlugin } from "../index.mjs";
-import { _internal } from "../src/provider.mjs";
+import { _internal, retryAfterMs } from "../src/provider.mjs";
 
 const BASE = "http://127.0.0.1:18616/r/abc123/v1";
 const KEY = "test-key-123456";
@@ -480,7 +480,7 @@ test("a web-only account chats through its own cloud signature route", async () 
   assert.equal(chatHeaders.get("authorization"), `Bearer ${loader.apiKey}`);
   assert.match(
     chatHeaders.get("user-agent"),
-    /^Mozilla\/5\.0 .*Croli\/0\.0\.21/,
+    /^Mozilla\/5\.0 .*Croli\/0\.0\.22/,
   );
   assert.equal(chatHeaders.get("accept"), null);
   assert.equal(chatHeaders.get("x-croli-device-id"), device.deviceId);
@@ -1469,6 +1469,12 @@ function autoCheckinHarness({ autoCheckin, failCheckin = false, tickMs = 0 } = {
     if (isCreditsRequest(address)) return json({ balance: 5000, trial: null });
     if (address.endsWith("/chat/completions")) {
       state.chats += 1;
+      if (state.limited) {
+        return new Response('{"error":"slow down"}', {
+          status: 429,
+          headers: { "retry-after": "30" },
+        });
+      }
       return cloudOKResponse();
     }
     throw new Error(`unexpected request: ${address}`);
@@ -1585,4 +1591,34 @@ test("a failed automatic check-in never fails the chat and is retried after 30 m
   assert.ok(state.asks > asked);
   assert.equal(state.chats, 3);
   assert.equal(state.checkins, 0);
+});
+
+test("waits out Croli's Retry-After instead of sending more requests", async () => {
+  const { state, chat } = autoCheckinHarness({ autoCheckin: false });
+
+  state.limited = true;
+  assert.equal((await chat()).status, 429);
+  assert.equal(state.chats, 1);
+
+  state.limited = false;
+  await assert.rejects(chat(), (error) => {
+    assert.equal(error.status, 429);
+    assert.equal(error.code, "CROLI_RATE_LIMITED");
+    assert.equal(error.retryAfter, 30);
+    return true;
+  });
+  assert.equal(state.chats, 1);
+
+  state.clock += 31_000;
+  assert.equal((await chat()).status, 200);
+  assert.equal(state.chats, 2);
+});
+
+test("reads Retry-After as seconds or a date, within sane bounds", () => {
+  const at = Date.parse("2026-12-10T00:00:00Z");
+  assert.equal(retryAfterMs("30", at), 30_000);
+  assert.equal(retryAfterMs("Thu, 10 Dec 2026 00:01:00 GMT", at), 60_000);
+  assert.equal(retryAfterMs("", at), 10_000);
+  assert.equal(retryAfterMs("garbage", at), 10_000);
+  assert.equal(retryAfterMs("86400", at), 300_000);
 });

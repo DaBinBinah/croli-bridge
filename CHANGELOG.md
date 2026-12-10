@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.5
+
+- Follow Croli 0.0.22's desktop User-Agent.
+- After an HTTP 429, hold that account's chat requests locally for the time Croli gave in `Retry-After` (10 seconds when it gave none, 5 minutes at most) instead of sending more.
+- Cache the credit balance for 60 seconds, and a failed read for 5 seconds, so Magpie's card refreshes hit Croli less often.
+- Cloud chat no longer has a 180-second total time limit, which cut long answers short; a connection that stays silent for 180 seconds is still closed.
+- Add `npm run privacy`, a scan for credentials and personal data in tracked files, and run it in CI.
+
 ## 0.1.4
 
 - `auto_checkin` no longer needs a chat: the plugin checks in as soon as Magpie starts and asks for the model list, then looks again every 30 minutes while Magpie stays open.

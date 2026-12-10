@@ -173,7 +173,7 @@ test("claims a new check-in and reads the new streak back", async () => {
   assert.deepEqual(JSON.parse(post.init.body), { taskId: 1 });
   assert.equal(post.init.headers.authorization, "Bearer token-claimed");
   assert.equal(post.init.headers["content-type"], "application/json");
-  assert.match(post.init.headers["user-agent"], /Croli\/0\.0\.21/);
+  assert.match(post.init.headers["user-agent"], /Croli\/0\.0\.22/);
 });
 
 test("an alreadyCheckedIn response is done even when the readback is late", async () => {

@@ -175,6 +175,18 @@ function liveModels(rows, option, baseURL = DEFAULT_BASE) {
   return Object.keys(out).length > 0 ? out : fallback;
 }
 
+const RETRY_AFTER_DEFAULT_MS = 10_000;
+const RETRY_AFTER_MAX_MS = 5 * 60_000;
+
+// Retry-After 可以是秒数，也可以是一个 HTTP 日期。
+export function retryAfterMs(header, at = Date.now()) {
+  const raw = String(header ?? "").trim();
+  if (!raw) return RETRY_AFTER_DEFAULT_MS;
+  let wait = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - at;
+  if (!Number.isFinite(wait) || wait <= 0) wait = RETRY_AFTER_DEFAULT_MS;
+  return Math.min(wait, RETRY_AFTER_MAX_MS);
+}
+
 export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const option = (key, fallback) => {
@@ -203,6 +215,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
   const AUTO_DAILY_RETRY_MS = 30 * 60 * 1000;
   const AUTO_DAILY_TICK_MS = options.autoDailyTickMs ?? 30 * 60 * 1000;
   const autoDailyAuths = new Map();
+  const rateLimitedUntil = new Map();
   let autoDailyTimer = null;
   const now = options.now ?? Date.now;
 
@@ -368,6 +381,28 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
         throw again;
       }
     }
+  };
+
+  // Croli 说“太快了”之后，在它给的等待时间内不再把这个账号的请求发出去。
+  const cooldownUid = (auth) => accountFromAuth(auth)?.uid || "unknown";
+  const ensureNotCoolingDown = (auth) => {
+    const until = rateLimitedUntil.get(cooldownUid(auth)) ?? 0;
+    const left = until - now();
+    if (left <= 0) return;
+    const seconds = Math.ceil(left / 1000);
+    const error = new Error(
+      `Croli Bridge: Croli 刚刚限流了这个账号，请 ${seconds} 秒后再试`,
+    );
+    error.code = "CROLI_RATE_LIMITED";
+    error.status = 429;
+    error.retryAfter = seconds;
+    throw error;
+  };
+  const noteRateLimit = (auth, response) => {
+    if (response?.status !== 429) return response;
+    const wait = retryAfterMs(response.headers?.get?.("retry-after"), now());
+    rateLimitedUntil.set(cooldownUid(auth), now() + wait);
+    return response;
   };
 
   const ensureFreeQuota = async (auth) => {
@@ -989,6 +1024,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
             baseURL: connection.baseURL,
             apiKey: connection.apiKey,
             async fetch(input, init) {
+              ensureNotCoolingDown(auth);
               await ensureFreeQuota(auth);
               autoDaily(auth);
               try {
@@ -998,28 +1034,34 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
                   cacheUntil = 0;
                   try {
                     const cloud = await cloudForAuth(auth);
-                    return await cloudFetch(
-                      input,
-                      init,
-                      cloud,
-                      cloudFetchOptions(auth),
+                    return noteRateLimit(
+                      auth,
+                      await cloudFetch(
+                        input,
+                        init,
+                        cloud,
+                        cloudFetchOptions(auth),
+                      ),
                     );
                   } catch {
                     return response;
                   }
                 }
-                return response;
+                return noteRateLimit(auth, response);
               } catch (error) {
                 cachedConnection = null;
                 cachedConnectionUid = "";
                 cacheUntil = 0;
                 try {
                   const cloud = await cloudForAuth(auth);
-                  return await cloudFetch(
-                    input,
-                    init,
-                    cloud,
-                    cloudFetchOptions(auth),
+                  return noteRateLimit(
+                    auth,
+                    await cloudFetch(
+                      input,
+                      init,
+                      cloud,
+                      cloudFetchOptions(auth),
+                    ),
                   );
                 } catch (cloudError) {
                   if (
@@ -1053,6 +1095,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
           baseURL: cloud.baseURL,
           apiKey: cloud.apiKey,
           async fetch(input, init) {
+            ensureNotCoolingDown(auth);
             await ensureFreeQuota(auth);
             autoDaily(auth);
             let current = cloud;
@@ -1061,7 +1104,10 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
             } catch {
               // 连接缓存失效时继续用 loader 创建时的连接；真正失败会在请求里报出来。
             }
-            return cloudFetch(input, init, current, cloudFetchOptions(auth));
+            return noteRateLimit(
+              auth,
+              await cloudFetch(input, init, current, cloudFetchOptions(auth)),
+            );
           },
         };
       },
@@ -1108,7 +1154,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
           };
           creditCache.set(key, {
             fingerprint,
-            until: Date.now() + 30000,
+            until: Date.now() + 60_000,
             value,
           });
           return value;
@@ -1127,11 +1173,18 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
             });
             return value;
           }
-          return {
+          // 失败只记 5 秒：够挡住连续刷新，又不耽误用户点重试。
+          const value = {
             plan: "Croli",
             windows: [],
             error: `积分查询失败：${String(error?.message ?? error)}；聊天仍可使用。`,
           };
+          creditCache.set(key, {
+            fingerprint,
+            until: Date.now() + 5_000,
+            value,
+          });
+          return value;
         }
       },
       async checkin(getAuth) {

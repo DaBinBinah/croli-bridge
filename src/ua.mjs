@@ -1,9 +1,9 @@
 // Croli 桌面端是基于 Electron 的网页客户端；Clerk 与积分接口会看到
 // 一个完整的浏览器 UA，而不是 `croli-bridge/<version>` 这种
-// 第三方客户端标识。这里默认复刻 Croli 0.0.21 的 Electron UA，
+// 第三方客户端标识。这里默认复刻 Croli 0.0.22 的 Electron UA，
 // 并按平台切换系统段；同时允许用 CROLI_USER_AGENT 覆盖，方便
 // Croli 升级后跟上。
-const CROLI_VERSION = "0.0.21";
+const CROLI_VERSION = "0.0.22";
 const CHROME_VERSION = "152.0.7977.54";
 const ELECTRON_VERSION = "44.0.0";
 

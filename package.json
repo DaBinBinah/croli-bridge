@@ -1,6 +1,6 @@
 {
   "name": "croli-bridge",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "这是鳄鱼头 Croli Ai 的反代喜鹊 Magpie 插件，支持 MacOS、Windows、Linux，不用下载客户端，就能代理 token 到 DeepSeekHarness、hermes、Claude Code、CodeX 等终端中使用，并且有每日自动签到。",
   "type": "module",
   "main": "./index.mjs",
@@ -58,7 +58,8 @@
     "test": "node --test",
     "check": "node scripts/check.mjs",
     "verify:live": "node scripts/verify-live.mjs",
-    "test:bun": "bun test tests/"
+    "test:bun": "bun test tests/",
+    "privacy": "node scripts/privacy-scan.mjs"
   },
   "bin": {
     "croli-bridge": "./bin/croli-bridge.mjs"

@@ -1053,10 +1053,12 @@ export async function cloudFetch(input, init, connection, options = {}) {
       method,
       headers,
       body: body ?? undefined,
+      // 不给整条请求设总时限：长回答会流很久。卡住的连接由 httpsRequest 的
+      // 空闲超时（CLOUD_REQUEST_TIMEOUT_MS 内一个字节都没来）掐断。
       signal:
         init?.signal ??
         requestObject?.signal ??
-        AbortSignal.timeout(options.timeoutMs ?? CLOUD_REQUEST_TIMEOUT_MS),
+        (options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined),
     });
   } catch (error) {
     if (error instanceof CroliCloudError) throw error;

@@ -33,7 +33,7 @@ function oauthFetch(token, log = []) {
   return async (url, init = {}) => {
     const address = String(url);
     if (address.endsWith("/oauth/token")) {
-      assert.match(init.headers["user-agent"], /Croli\/0\.0\.21/);
+      assert.match(init.headers["user-agent"], /Croli\/0\.0\.22/);
       const body = new URLSearchParams(init.body);
       log.push({ address, body });
       assert.equal(body.get("grant_type"), "authorization_code");
@@ -53,7 +53,7 @@ function oauthFetch(token, log = []) {
     }
     if (address.endsWith("/oauth/userinfo")) {
       assert.equal(init.headers.authorization, `Bearer ${token}`);
-      assert.match(init.headers["user-agent"], /Croli\/0\.0\.21/);
+      assert.match(init.headers["user-agent"], /Croli\/0\.0\.22/);
       return {
         ok: true,
         status: 200,
@@ -64,7 +64,7 @@ function oauthFetch(token, log = []) {
     }
     assert.match(address, /\/credits\/v1\/account\/balance$/);
     assert.equal(init.headers.authorization, `Bearer ${token}`);
-    assert.match(init.headers["user-agent"], /Croli\/0\.0\.21/);
+    assert.match(init.headers["user-agent"], /Croli\/0\.0\.22/);
     return {
       ok: true,
       status: 200,
