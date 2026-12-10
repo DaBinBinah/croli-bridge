@@ -1413,16 +1413,22 @@ test("daily check-in also claims the per-account first-chat reward", async () =>
   assert.match(result.message, /每日首次对话奖励已领取，\+200 积分/);
 });
 
-function autoCheckinHarness({ autoCheckin, failCheckin = false, tickMs = 0 } = {}) {
+function autoCheckinHarness({
+  autoCheckin,
+  failCheckin = false,
+  tickMs = 0,
+  optionValues = {},
+  throttleMax,
+} = {}) {
   const dirs = tempDirs();
   const sub = `user_auto_checkin_${Math.random().toString(36).slice(2)}`;
-  const state = { chats: 0, checkins: 0, events: 0, asks: 0, clock: 1_000_000 };
+  const state = { chats: 0, checkins: 0, events: 0, asks: 0, clock: 1_000_000, sleeps: [] };
   const json = (body) =>
     new Response(JSON.stringify(body), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
-  const fetchImpl = async (url) => {
+  const fetchImpl = async (url, init) => {
     const address = String(url);
     if (address.endsWith("/models")) return json({ data: [{ id: "gpt-6.1-sol" }] });
     if (address === "https://ds.croli.net/credits/v1/ops/checkin") {
@@ -1466,9 +1472,14 @@ function autoCheckinHarness({ autoCheckin, failCheckin = false, tickMs = 0 } = {
         ],
       });
     }
-    if (isCreditsRequest(address)) return json({ balance: 5000, trial: null });
+    if (isCreditsRequest(address)) {
+      if (state.creditsDown) throw new Error("network down");
+      return json({ balance: 5000, trial: null });
+    }
     if (address.endsWith("/chat/completions")) {
       state.chats += 1;
+      state.lastBody = init?.body;
+      if (state.reply) return state.reply();
       if (state.limited) {
         return new Response('{"error":"slow down"}', {
           status: 429,
@@ -1479,7 +1490,11 @@ function autoCheckinHarness({ autoCheckin, failCheckin = false, tickMs = 0 } = {
     }
     throw new Error(`unexpected request: ${address}`);
   };
-  const values = { free_trial_only: false, auto_checkin: autoCheckin };
+  const values = {
+    free_trial_only: false,
+    auto_checkin: autoCheckin,
+    ...optionValues,
+  };
   const pluginPromise = CroliLocalPlugin(
     { magpie: { option: (_provider, key) => values[key] } },
     {
@@ -1490,6 +1505,11 @@ function autoCheckinHarness({ autoCheckin, failCheckin = false, tickMs = 0 } = {
       fetchImpl,
       now: () => state.clock,
       autoDailyTickMs: tickMs,
+      throttleMax,
+      sleep: async (ms) => {
+        state.sleeps.push(ms);
+        state.clock += ms;
+      },
     },
   );
   const auth = {
@@ -1502,13 +1522,13 @@ function autoCheckinHarness({ autoCheckin, failCheckin = false, tickMs = 0 } = {
       croliExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
     },
   };
-  const chat = async () => {
+  const chat = async (body = '{"model":"gpt-6.1-sol"}') => {
     const plugin = await pluginPromise;
     const loader = await plugin.auth.loader(async () => auth);
     const response = await loader.fetch(`${BASE}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: '{"model":"gpt-6.1-sol"}',
+      body,
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
     return response;
@@ -1518,7 +1538,11 @@ function autoCheckinHarness({ autoCheckin, failCheckin = false, tickMs = 0 } = {
     await plugin.provider.models({}, { auth });
     await new Promise((resolve) => setTimeout(resolve, 50));
   };
-  return { state, chat, listModels };
+  const usage = async () => {
+    const plugin = await pluginPromise;
+    return plugin.auth.usage(async () => auth);
+  };
+  return { state, chat, listModels, usage };
 }
 
 test("checks in without any chat, as soon as Magpie asks for the models", async () => {
@@ -1621,4 +1645,100 @@ test("reads Retry-After as seconds or a date, within sane bounds", () => {
   assert.equal(retryAfterMs("", at), 10_000);
   assert.equal(retryAfterMs("garbage", at), 10_000);
   assert.equal(retryAfterMs("86400", at), 300_000);
+});
+
+test("a banned account and a Croli outage are explained in plain words", async () => {
+  const { state, chat } = autoCheckinHarness({ autoCheckin: false });
+
+  state.reply = () =>
+    new Response('{"error":{"message":"User has been banned"}}', { status: 403 });
+  const banned = await chat();
+  assert.equal(banned.status, 403);
+  const bannedBody = await banned.json();
+  assert.equal(bannedBody.error.code, "CROLI_ACCOUNT_BANNED");
+  assert.match(bannedBody.error.message, /封禁/);
+
+  state.reply = () => new Response("error code: 1033", { status: 530 });
+  const down = await chat();
+  assert.equal(down.status, 503);
+  assert.equal((await down.json()).error.code, "CROLI_UPSTREAM_DOWN");
+
+  state.reply = () => new Response('{"error":"model not allowed"}', { status: 403 });
+  const other = await chat();
+  assert.equal(other.status, 403);
+  assert.equal(await other.text(), '{"error":"model not allowed"}');
+});
+
+test("streaming chats ask for token usage unless the option is off", async () => {
+  const on = autoCheckinHarness({ autoCheckin: false });
+  await on.chat('{"model":"gpt-6.1-sol","stream":true}');
+  assert.deepEqual(JSON.parse(on.state.lastBody).stream_options, {
+    include_usage: true,
+  });
+  await on.chat('{"model":"gpt-6.1-sol"}');
+  assert.equal(on.state.lastBody, '{"model":"gpt-6.1-sol"}');
+  await on.chat('{"model":"gpt-6.1-sol","stream":true,"stream_options":{"include_usage":false}}');
+  assert.equal(JSON.parse(on.state.lastBody).stream_options.include_usage, false);
+
+  const off = autoCheckinHarness({
+    autoCheckin: false,
+    optionValues: { stream_usage: false },
+  });
+  await off.chat('{"model":"gpt-6.1-sol","stream":true}');
+  assert.equal(off.state.lastBody, '{"model":"gpt-6.1-sol","stream":true}');
+});
+
+test("a burst of chats is queued instead of flooding Croli", async () => {
+  const { state, chat } = autoCheckinHarness({ autoCheckin: false, throttleMax: 2 });
+
+  await chat();
+  await chat();
+  assert.deepEqual(state.sleeps, []);
+  await chat();
+  assert.deepEqual(state.sleeps, [60_000]);
+  assert.equal(state.chats, 3);
+
+  const off = autoCheckinHarness({
+    autoCheckin: false,
+    throttleMax: 1,
+    optionValues: { request_throttle: false },
+  });
+  await off.chat();
+  await off.chat();
+  assert.deepEqual(off.state.sleeps, []);
+});
+
+test("a burst too large to queue is refused with a wait time", async () => {
+  const { state, chat } = autoCheckinHarness({ autoCheckin: false, throttleMax: 1 });
+  state.clock = 5_000_000;
+  const frozen = state.clock;
+  const first = await chat();
+  assert.equal(first.status, 200);
+  // 让排队的请求不推进时钟，模拟同时涌入。
+  const pending = [];
+  for (let i = 0; i < 2; i += 1) {
+    state.clock = frozen;
+    pending.push(chat());
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  state.clock = frozen;
+  await assert.rejects(chat(), (error) => {
+    assert.equal(error.status, 429);
+    assert.equal(error.code, "CROLI_RATE_LIMITED");
+    return true;
+  });
+  await Promise.all(pending);
+});
+
+test("the usage card keeps the last balance when Croli's credit API hiccups", async () => {
+  const { state, usage } = autoCheckinHarness({ autoCheckin: false });
+
+  const good = await usage();
+  assert.equal(good.balance, "5000 积分");
+
+  state.creditsDown = true;
+  state.clock += 61_000;
+  const stale = await usage();
+  assert.equal(stale.balance, "5000 积分");
+  assert.equal(stale.error, undefined);
 });

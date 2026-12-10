@@ -116,6 +116,13 @@ function keyMaterial(options = {}) {
     }
   }
 
+  if (options.skipKeychain) {
+    throw new CroliCloudError(
+      "已在插件选项里关闭读取 Croli 客户端的设备钥匙",
+      { code: "CROLI_NO_DEVICE_KEY" },
+    );
+  }
+
   const platform = options.platform ?? process.platform;
   if (platform !== "darwin") {
     throw new CroliCloudError(

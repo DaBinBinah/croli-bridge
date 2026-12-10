@@ -550,3 +550,21 @@ test("redacts csk values from any diagnostic text", () => {
     "failed csk_*** end",
   );
 });
+
+test("the keychain is never touched when reusing the desktop key is switched off", () => {
+  let asked = 0;
+  assert.throws(
+    () =>
+      _internal.keyMaterial({
+        env: {},
+        platform: "darwin",
+        skipKeychain: true,
+        execFile: () => {
+          asked += 1;
+          return "x";
+        },
+      }),
+    (error) => error.code === "CROLI_NO_DEVICE_KEY",
+  );
+  assert.equal(asked, 0);
+});

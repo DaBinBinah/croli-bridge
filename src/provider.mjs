@@ -216,6 +216,26 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
   const AUTO_DAILY_TICK_MS = options.autoDailyTickMs ?? 30 * 60 * 1000;
   const autoDailyAuths = new Map();
   const rateLimitedUntil = new Map();
+  const recentStarts = new Map();
+  const lastGoodUsage = new Map();
+  const THROTTLE_WINDOW_MS = 60_000;
+  const THROTTLE_MAX = options.throttleMax ?? 20;
+  const THROTTLE_MAX_WAIT_MS = 2 * 60_000;
+  const sleep =
+    options.sleep ??
+    ((ms, signal) =>
+      new Promise((resolve, reject) => {
+        if (signal?.aborted) return reject(signal.reason);
+        const timer = setTimeout(resolve, ms);
+        signal?.addEventListener?.(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+      }));
   let autoDailyTimer = null;
   const now = options.now ?? Date.now;
 
@@ -252,6 +272,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
     platform: options.platform,
     execFile: options.execFile ?? options.exec,
     deviceKey: options.deviceKey,
+    skipKeychain: !option("reuse_desktop_key", true),
     magpieConfigDir: options.magpieConfigDir,
   });
 
@@ -290,6 +311,48 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
     } catch {
       return false;
     }
+  };
+
+  const upstreamError = (status, type, code, message) =>
+    new Response(JSON.stringify({ error: { message, type, code } }), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  // 把 Croli 两种常见的故障翻译成用户看得懂的话；其他响应原样交回。
+  const explainUpstream = async (response) => {
+    const status = response?.status;
+    if (status !== 403 && status !== 530) return response;
+    let body = "";
+    try {
+      body = await response.text();
+    } catch {
+      body = "";
+    }
+    if (status === 530 || /error code:\s*1033/i.test(body)) {
+      return upstreamError(
+        503,
+        "api_error",
+        "CROLI_UPSTREAM_DOWN",
+        "Croli Bridge: Croli 的服务器暂时连不上（HTTP 530）。这是 Croli 那边的故障，不是账号或插件的问题，请过几分钟再试。",
+      );
+    }
+    if (/\bbanned\b/i.test(body)) {
+      return upstreamError(
+        403,
+        "authentication_error",
+        "CROLI_ACCOUNT_BANNED",
+        "Croli Bridge: 这个 Croli 账号已被 Croli 封禁（User has been banned），插件无法解除。请联系 Croli 官方处理；换一个账号登录可以继续使用。",
+      );
+    }
+    const headers = new Headers(response.headers);
+    headers.delete("content-encoding");
+    headers.delete("content-length");
+    return new Response(body, {
+      status,
+      statusText: response.statusText,
+      headers,
+    });
   };
 
   const freeQuotaError = (message) => {
@@ -398,11 +461,64 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
     error.retryAfter = seconds;
     throw error;
   };
-  const noteRateLimit = (auth, response) => {
-    if (response?.status !== 429) return response;
+  const noteRateLimit = async (auth, response) => {
+    if (response?.status !== 429) return explainUpstream(response);
     const wait = retryAfterMs(response.headers?.get?.("retry-after"), now());
     rateLimitedUntil.set(cooldownUid(auth), now() + wait);
     return response;
+  };
+
+  // 主动限速：一个账号一分钟内最多发 THROTTLE_MAX 个聊天请求，多出来的排队等。
+  // 短时间内密集请求是 Croli 封号的已知诱因，所以宁可慢一点。
+  const throttle = async (auth, signal) => {
+    if (!option("request_throttle", true)) return;
+    const uid = cooldownUid(auth);
+    const starts = recentStarts.get(uid) ?? [];
+    recentStarts.set(uid, starts);
+    const at = now();
+    while (starts.length && starts[0] <= at - THROTTLE_WINDOW_MS) starts.shift();
+    const start =
+      starts.length >= THROTTLE_MAX
+        ? starts[starts.length - THROTTLE_MAX] + THROTTLE_WINDOW_MS
+        : at;
+    const wait = start - at;
+    if (wait > THROTTLE_MAX_WAIT_MS) {
+      const seconds = Math.ceil(wait / 1000);
+      const error = new Error(
+        `Croli Bridge: 这个账号的请求太密集，为避免被 Croli 封号已暂停发送，请 ${seconds} 秒后再试。可以在插件选项里关闭“请求限速”。`,
+      );
+      error.code = "CROLI_RATE_LIMITED";
+      error.status = 429;
+      error.retryAfter = seconds;
+      throw error;
+    }
+    starts.push(start);
+    if (wait > 0) await sleep(wait, signal);
+  };
+
+  // 流式请求默认不带用量；加上 include_usage 后 Magpie 才能统计 token。
+  const withStreamUsage = (input, init) => {
+    if (!option("stream_usage", true)) return init;
+    if (typeof init?.body !== "string") return init;
+    let address = "";
+    try {
+      address = String(input instanceof Request ? input.url : input);
+    } catch {
+      return init;
+    }
+    if (!/\/chat\/completions(?:\?|$)/.test(address)) return init;
+    try {
+      const payload = JSON.parse(init.body);
+      if (payload?.stream !== true) return init;
+      if (payload.stream_options?.include_usage !== undefined) return init;
+      payload.stream_options = {
+        ...(payload.stream_options ?? {}),
+        include_usage: true,
+      };
+      return { ...init, body: JSON.stringify(payload) };
+    } catch {
+      return init;
+    }
   };
 
   const ensureFreeQuota = async (auth) => {
@@ -866,6 +982,30 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
           placement: "top",
         },
         {
+          key: "request_throttle",
+          label: "请求限速",
+          description:
+            "每个账号每分钟最多发 20 个聊天请求，多出来的自动排队。短时间内请求过密可能被 Croli 封号，建议保持开启。",
+          default: true,
+          placement: "top",
+        },
+        {
+          key: "stream_usage",
+          label: "回传 Token 用量",
+          description:
+            "流式对话附带 include_usage，让 Magpie 能统计每次对话用了多少 token；不改动消息、工具和提示词。",
+          default: true,
+          placement: "top",
+        },
+        {
+          key: "reuse_desktop_key",
+          label: "复用 Croli 客户端的设备钥匙（macOS）",
+          description:
+            "装了 Croli 客户端的 Mac 上，读取钥匙串里 croli 这一个条目来复用已注册的设备，不多占设备名额（每个账号限 3 台）；系统会弹窗要求授权。关闭后不再读取钥匙串，插件改为自己注册一台设备。",
+          default: true,
+          placement: "top",
+        },
+        {
           key: "free_trial_only",
           label: "只使用每日免费额度",
           description:
@@ -1025,6 +1165,8 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
             apiKey: connection.apiKey,
             async fetch(input, init) {
               ensureNotCoolingDown(auth);
+              await throttle(auth, init?.signal);
+              init = withStreamUsage(input, init);
               await ensureFreeQuota(auth);
               autoDaily(auth);
               try {
@@ -1044,7 +1186,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
                       ),
                     );
                   } catch {
-                    return response;
+                    return explainUpstream(response);
                   }
                 }
                 return noteRateLimit(auth, response);
@@ -1096,6 +1238,8 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
           apiKey: cloud.apiKey,
           async fetch(input, init) {
             ensureNotCoolingDown(auth);
+            await throttle(auth, init?.signal);
+            init = withStreamUsage(input, init);
             await ensureFreeQuota(auth);
             autoDaily(auth);
             let current = cloud;
@@ -1130,7 +1274,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
         if (
           cached &&
           cached.fingerprint === fingerprint &&
-          cached.until > Date.now()
+          cached.until > now()
         ) {
           return cached.value;
         }
@@ -1154,12 +1298,14 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
           };
           creditCache.set(key, {
             fingerprint,
-            until: Date.now() + 60_000,
+            until: now() + 60_000,
             value,
           });
+          lastGoodUsage.set(key, value);
           return value;
         } catch (error) {
           if (error?.signedOut) {
+            lastGoodUsage.delete(key);
             // 已退出的账号每分钟最多问一次，切回该账号后一分钟内自动恢复。
             const value = {
               plan: "Croli",
@@ -1168,20 +1314,21 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
             };
             creditCache.set(key, {
               fingerprint,
-              until: Date.now() + 60_000,
+              until: now() + 60_000,
               value,
             });
             return value;
           }
           // 失败只记 5 秒：够挡住连续刷新，又不耽误用户点重试。
-          const value = {
+          // 之前读到过就继续显示旧值，接口抖一下卡片不至于变成一条报错。
+          const value = lastGoodUsage.get(key) ?? {
             plan: "Croli",
             windows: [],
             error: `积分查询失败：${String(error?.message ?? error)}；聊天仍可使用。`,
           };
           creditCache.set(key, {
             fingerprint,
-            until: Date.now() + 5_000,
+            until: now() + 5_000,
             value,
           });
           return value;

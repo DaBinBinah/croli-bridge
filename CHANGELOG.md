@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.8
+
+- Clear messages for two common Croli failures: a banned account (`403 User has been banned`) and a Croli gateway outage (HTTP 530), instead of a raw status code.
+- Streaming chats now ask for token usage (`include_usage`), so Magpie can count tokens. New option "回传 Token 用量", on by default.
+- New option "请求限速", on by default: at most 20 chat requests a minute per account, the rest wait in line. Dense bursts are a known cause of Croli bans.
+- The usage card keeps showing the last balance when Croli's credit API fails for a moment.
+- New option "复用 Croli 客户端的设备钥匙（macOS）": turn it off and the plugin never reads the macOS keychain.
+- README: added a FAQ.
+
 ## 0.1.7
 
 - Fix sign-in failing with "Croli 积分接口 HTTP 404" on a new Croli account that never opened the desktop app: the plugin now opens the credit account the way the desktop app does (`POST /credits/v1/account/bootstrap`), then reads the balance.
