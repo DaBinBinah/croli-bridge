@@ -1,0 +1,11 @@
+{
+  "package": "croli-bridge",
+  "name": "Croli Bridge",
+  "providers": [
+    "croli-bridge"
+  ],
+  "summary": {
+    "en": "Croli for Magpie: web sign-in (with paste-callback for remote hosts), automatic device key reuse/registration, per-account signed chat, free-allowance-only guard, credits, daily check-in and first-chat rewards; plus a standalone OpenAI-compatible local proxy (macOS / Windows / Linux).",
+    "zh": "把 Croli 接进 Magpie：网页登录（支持远程服务器粘贴回调）、自动复用或注册设备钥匙、多账号各自签名聊天、免费额度用完即停、积分余额、每日签到与首聊奖励；另带 OpenAI 兼容本地代理（macOS / Windows / Linux）。"
+  }
+}

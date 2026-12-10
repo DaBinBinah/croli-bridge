@@ -1,0 +1,65 @@
+{
+  "name": "croli-bridge",
+  "version": "0.1.0",
+  "description": "Croli 的 Magpie provider 插件 + OpenAI 兼容本地代理：不装 Croli 客户端也能用，网页登录、设备钥匙自注册、只用每日免费额度、积分余额、每日签到（macOS / Windows / Linux）。",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": "./index.mjs",
+  "files": [
+    "index.mjs",
+    "bin",
+    "src",
+    "croli-icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "NOTICE.md",
+    "LICENSE",
+    "registry-entry.json"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "opencode",
+    "opencode-plugin",
+    "provider",
+    "croli",
+    "local",
+    "openai-compatible",
+    "reverse-proxy",
+    "bridge"
+  ],
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DaBinBinah/croli-bridge.git"
+  },
+  "homepage": "https://github.com/DaBinBinah/croli-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/DaBinBinah/croli-bridge/issues"
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "magpie": {
+    "name": "Croli Bridge",
+    "icon": "https://raw.githubusercontent.com/DaBinBinah/croli-bridge/main/croli-icon.svg",
+    "summary": {
+      "zh": "把 Croli 接进 Magpie：网页登录（支持远程服务器粘贴回调）、自动复用或注册设备钥匙、多账号各自签名聊天、免费额度用完即停、积分余额、每日签到与首聊奖励；另带 OpenAI 兼容本地代理（macOS / Windows / Linux）。",
+      "en": "Croli for Magpie: web sign-in (with paste-callback for remote hosts), automatic device key reuse/registration, per-account signed chat, free-allowance-only guard, credits, daily check-in and first-chat rewards; plus a standalone OpenAI-compatible local proxy (macOS / Windows / Linux)."
+    },
+    "maxConcurrency": 4
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node scripts/check.mjs",
+    "verify:live": "node scripts/verify-live.mjs",
+    "test:bun": "bun test tests/"
+  },
+  "bin": {
+    "croli-bridge": "./bin/croli-bridge.mjs"
+  }
+}
