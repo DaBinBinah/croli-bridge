@@ -1,7 +1,7 @@
 {
   "name": "croli-bridge",
   "version": "0.1.0",
-  "description": "Croli 的 Magpie provider 插件 + OpenAI 兼容本地代理：不装 Croli 客户端也能用，网页登录、设备钥匙自注册、只用每日免费额度、积分余额、每日签到（macOS / Windows / Linux）。",
+  "description": "这是鳄鱼头 Croli Ai 的反代喜鹊 Magpie 插件，支持 MacOS、Windows、Linux，不用下载客户端，就能代理 token 到 DeepSeekHarness、hermes、Claude Code、CodeX 等终端中使用，并且有每日自动签到。",
   "type": "module",
   "main": "./index.mjs",
   "exports": "./index.mjs",
