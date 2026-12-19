@@ -97,3 +97,12 @@ bun test tests/
 ## 致谢
 
 MIT 许可。基于 [quinn929/magpie-croli-free](https://github.com/quinn929/magpie-croli-free)（上游 [GYSoaring/magpie-croli-local](https://github.com/GYSoaring/magpie-croli-local)），参考了 [MYCF711/magpie-croli](https://github.com/MYCF711/magpie-croli)。见 [NOTICE.md](./NOTICE.md)。
+
+## Author
+
+Made with ❤️ by **DaBin**. Questions, bug reports and ideas are all welcome — say hi anytime, or [open an issue](https://github.com/DaBinBinah/croli-bridge/issues).
+
+- GitHub: [@DaBinBinah](https://github.com/DaBinBinah)
+- X (Twitter): [@yedabinbinah](https://x.com/yedabinbinah)
+
+作者 **DaBin**，欢迎在 GitHub 或 X（推特）上找我反馈问题、交流想法，我会持续更新。也可以直接[提 issue](https://github.com/DaBinBinah/croli-bridge/issues)。
