@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.10
+
+- New plugin icon on Magpie's Plugins page.
+- The README shows the author's X (Twitter) and GitHub links at the top, and an Author section near the end.
+
 ## 0.1.9
 
 - A banned Croli account is now reported as banned when the plugin sets up its connection. Before, it was misreported as "Croli 拒绝了插件设备签名", and the plugin could go on to register another device for nothing.

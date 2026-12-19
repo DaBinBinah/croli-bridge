@@ -24,7 +24,7 @@ for (const option of ((await entry.CroliBridgePlugin({}, { env: {} })).auth.opti
 assert.ok(pkg.keywords.includes("magpie-plugin"));
 assert.ok(pkg.keywords.includes("provider"));
 assert.ok(pkg.magpie?.name?.includes("Croli"));
-assert.match(pkg.magpie?.icon ?? "", /^https:\/\//);
+assert.match(pkg.magpie?.icon ?? "", /^(https:\/\/|data:image\/)/);
 assert.ok(fs.statSync(path.join(root, "croli-icon.png")).size > 500);
 
 const sample = parseConnection(
