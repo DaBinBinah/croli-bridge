@@ -613,3 +613,38 @@ test("a banned account is reported as banned and never registers another device"
   );
   assert.equal(registrations, 0);
 });
+
+test("a ban said by the relay search or the device registration is a ban too", async () => {
+  const said = { error: { message: "User has been banned" } };
+  const banned = (error) => error.code === "CROLI_ACCOUNT_BANNED" && error.status === 403;
+  for (const status of [401, 403]) {
+    resetCloudCache();
+    let registrations = 0;
+    await assert.rejects(
+      createCloudConnection(
+        { uid: `user_relay_banned_${status}`, accessToken: "jwt-banned" },
+        {
+          request: async () => jsonResponse(said, status),
+          apiRequest: async () => {
+            registrations += 1;
+            return jsonResponse(said, status);
+          },
+          deviceKey: makeDeviceKey().b64,
+          magpieConfigDir: fs.mkdtempSync(path.join(os.tmpdir(), "croli-banned-")),
+          platform: "linux",
+        },
+      ),
+      banned,
+    );
+    assert.equal(registrations, 0);
+  }
+  const device = loadOrCreatePluginDevice("user_register_banned", {
+    magpieConfigDir: fs.mkdtempSync(path.join(os.tmpdir(), "croli-banned-")),
+  });
+  await assert.rejects(
+    registerPluginDevice("jwt-banned", device, {
+      apiRequest: async () => jsonResponse(said, 403),
+    }),
+    banned,
+  );
+});

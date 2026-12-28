@@ -15,7 +15,7 @@ const HELP = `croli-bridge — Croli 的 OpenAI 兼容本地代理
   croli-bridge login [--paste]   网页授权登录；--paste 用于远程服务器（粘贴回调地址）
   croli-bridge serve [选项]      启动代理（默认命令）
   croli-bridge status            查看登录状态与积分
-  croli-bridge checkin           立即签到并领取每日首次对话奖励（serve 运行时会每天自动做）
+  croli-bridge checkin           立即签到（serve 运行时会每天自动做；首次对话奖励在当天聊完一次后自动领）
   croli-bridge logout            删除本机保存的登录态
 
 serve 选项：

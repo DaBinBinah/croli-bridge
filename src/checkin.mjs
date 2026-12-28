@@ -478,6 +478,11 @@ export async function firstChatCroliAccount(accessToken, options = {}) {
     } catch (error) {
       if (error?.status !== 409) throw error;
     }
+  } else if (options.chatted !== true) {
+    return {
+      outcome: "waiting",
+      message: "今天还没有通过插件聊过天；随便聊一句，聊完会自动领取每日首次对话奖励",
+    };
   } else {
     let response;
     try {

@@ -17,7 +17,9 @@ import {
   readProcessCandidates,
   resolveConnection,
 } from "./discovery.mjs";
+import { ACCOUNT_BANNED_MESSAGE, isAccountBanned } from "./ban.mjs";
 import {
+  CLOUD_BASE,
   clearCloudConnection,
   cloudFetch,
   createCloudConnection,
@@ -28,6 +30,7 @@ import {
   checkinCroliAccount,
   firstChatCroliAccount,
 } from "./checkin.mjs";
+import { dayKey, onConversationDone } from "./conversation.mjs";
 import { startCroliOAuth } from "./oauth.mjs";
 import { openIsolatedOAuthBrowser } from "./browser.mjs";
 
@@ -38,36 +41,58 @@ const SDK = "@ai-sdk/openai-compatible";
 const NO_LOCAL_ROUTE =
   "这个 Croli 账号没有可用的网页登录令牌，无法建立聊天路由。请用“登录 Croli 账号（网页授权）”重新授权这个账号；积分仍可查询。";
 
-const STABLE_MODELS = [
-  ["gpt-6.1-sol", "GPT-6.1 Sol", 200000, 64000],
-  ["claude-opus-5.5", "Claude Opus 5.5", 200000, 64000],
-  ["gpt-5.6-sol", "GPT-5.6 Sol", 200000, 64000],
-  ["claude-sonnet-5-5", "Claude Sonnet 5.5", 200000, 64000],
-  ["DeepSeek-V4.1-Flash", "DeepSeek V4.1 Flash", 200000, 64000],
+// 上下文取自 Croli 官方客户端 0.0.22 内置的模型表，与 models.dev 一致；
+// GPT 系列另有输入上限（总窗口里要给输出留位置）。
+const GPT_WINDOW = { context: 1_050_000, input: 922_000 };
+const KNOWN_MODELS = [
+  { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", ...GPT_WINDOW },
+  { id: "claude-opus-5.5", name: "Claude Opus 5.5", context: 1_000_000 },
+  { id: "gpt-5.6-sol", name: "GPT-5.6 Sol", ...GPT_WINDOW },
+  { id: "claude-sonnet-5", name: "Claude Sonnet 5", context: 1_000_000 },
+  { id: "DeepSeek-V4.1-Flash", name: "DeepSeek V4.1 Flash", context: 1_048_576 },
+  // 下面几个不一定在线，只在 Croli 的目录里出现时才显示。
+  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", context: 1_000_000, live: true },
+  { id: "gpt-6-luna", name: "GPT-6 Luna", ...GPT_WINDOW, live: true },
+  // Croli 的网关对带图请求回 502，只能用文字。
+  { id: "gemini-4-argon", name: "Gemini 4 Argon", context: 1_048_576, image: false, live: true },
+  { id: "grok-4.6", name: "Grok 4.6", context: 500_000, live: true },
+  { id: "gpt-5.6-luna", name: "GPT-5.6 Luna", ...GPT_WINDOW, live: true, unstable: true },
 ];
+const KNOWN = new Map(KNOWN_MODELS.map((model) => [model.id, model]));
+const MODEL_ORDER = new Map(KNOWN_MODELS.map(({ id }, index) => [id, index]));
+const MAX_OUTPUT = 64000;
 
-const MODEL_ORDER = new Map(STABLE_MODELS.map(([id], index) => [id, index]));
+// Magpie 的约定：列表带上这两个标记，表示“这次没取到”，它会沿用上次的列表。
+const FELL_BACK = Symbol.for("magpie.fellBack");
+const FELL_BACK_WHY = Symbol.for("magpie.fellBackWhy");
 
-function modelInfo(
-  id,
-  name,
-  context = 200000,
-  output = 64000,
-  baseURL = DEFAULT_BASE,
-) {
+function modelInfo(id, baseURL = DEFAULT_BASE, listedContext = 0) {
+  const known = KNOWN.get(id);
+  const context = listedContext || known?.context || 0;
+  // 不认识的模型不替它声明窗口和图片能力，留空后 Magpie 会去查自己的模型库。
+  const image = known ? known.image !== false : undefined;
   return {
     id,
-    name,
+    name: known?.name ?? id,
     api: { id, url: baseURL, npm: SDK },
     status: "active",
-    limit: { context, output },
-    modalities: { input: ["text", "image"], output: ["text"] },
+    limit: {
+      context,
+      ...(known?.input && context > known.input ? { input: known.input } : {}),
+      output: MAX_OUTPUT,
+    },
+    modalities: { input: image ? ["text", "image"] : ["text"], output: ["text"] },
     capabilities: {
       temperature: true,
       reasoning: true,
       toolcall: true,
-      attachment: true,
-      input: { text: true, image: true, audio: false, video: false, pdf: false },
+      attachment: image !== false,
+      input: {
+        text: true,
+        ...(image === undefined
+          ? {}
+          : { image, audio: false, video: false, pdf: false }),
+      },
       output: { text: true },
     },
     variants: {},
@@ -76,15 +101,18 @@ function modelInfo(
 
 function staticModels(baseURL = DEFAULT_BASE) {
   return Object.fromEntries(
-    STABLE_MODELS.map(([id, name, context, output]) => [
+    KNOWN_MODELS.filter((model) => !model.live).map(({ id }) => [
       id,
-      modelInfo(id, name, context, output, baseURL),
+      modelInfo(id, baseURL),
     ]),
   );
 }
 
-function modelName(id) {
-  return STABLE_MODELS.find(([slug]) => slug === id)?.[1] ?? id;
+function fallbackModels(baseURL, why) {
+  const models = staticModels(baseURL);
+  models[FELL_BACK] = true;
+  models[FELL_BACK_WHY] = String(why).slice(0, 300);
+  return models;
 }
 
 function isoTime(value) {
@@ -127,7 +155,7 @@ function creditWindows(credits) {
 }
 
 function shouldShowModel(id, option) {
-  return option("show_unstable_models", false) || id !== "gpt-5.6-luna";
+  return option("show_unstable_models", false) || !KNOWN.get(id)?.unstable;
 }
 
 function supportsOpenAIChat(row) {
@@ -140,9 +168,12 @@ function oauthErrorText(error) {
   return (message || "Croli 网页授权失败").slice(0, 500);
 }
 
+function modelRank(id) {
+  if (KNOWN.get(id)?.unstable) return 1000;
+  return MODEL_ORDER.get(id) ?? 500;
+}
+
 function liveModels(rows, option, baseURL = DEFAULT_BASE) {
-  const fallback = staticModels(baseURL);
-  const out = {};
   const ranked = rows
     .map((row, index) => ({
       row,
@@ -153,26 +184,21 @@ function liveModels(rows, option, baseURL = DEFAULT_BASE) {
       ({ id, row }) =>
         id && shouldShowModel(id, option) && supportsOpenAIChat(row),
     )
-    .sort((a, b) => {
-      const rankA = MODEL_ORDER.get(a.id) ?? (a.id === "gpt-5.6-luna" ? 1000 : 500);
-      const rankB = MODEL_ORDER.get(b.id) ?? (b.id === "gpt-5.6-luna" ? 1000 : 500);
-      return rankA - rankB || a.index - b.index;
-    });
+    .sort((a, b) => modelRank(a.id) - modelRank(b.id) || a.index - b.index);
 
-  for (const { row, id } of ranked) {
-    const context =
-      Number(row?.context_length ?? row?.context_window ?? row?.limit?.context) ||
-      fallback[id]?.limit?.context ||
-      200000;
-    out[id] = {
-      ...(fallback[id] ?? modelInfo(id, modelName(id), context)),
-      id,
-      name: fallback[id]?.name ?? modelName(id),
-      api: { id, url: baseURL, npm: SDK },
-      status: "active",
-    };
+  if (ranked.length === 0) {
+    return fallbackModels(baseURL, "Croli 没有返回可用的模型");
   }
-  return Object.keys(out).length > 0 ? out : fallback;
+  return Object.fromEntries(
+    ranked.map(({ row, id }) => [
+      id,
+      modelInfo(
+        id,
+        baseURL,
+        Number(row?.context_length ?? row?.context_window ?? row?.limit?.context) || 0,
+      ),
+    ]),
+  );
 }
 
 const RETRY_AFTER_DEFAULT_MS = 10_000;
@@ -215,6 +241,8 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
   const AUTO_DAILY_RETRY_MS = 30 * 60 * 1000;
   const AUTO_DAILY_TICK_MS = options.autoDailyTickMs ?? 30 * 60 * 1000;
   const autoDailyAuths = new Map();
+  const firstChatNext = new Map();
+  const lastChatDay = new Map();
   const rateLimitedUntil = new Map();
   const recentStarts = new Map();
   const lastGoodUsage = new Map();
@@ -322,7 +350,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
   // 把 Croli 两种常见的故障翻译成用户看得懂的话；其他响应原样交回。
   const explainUpstream = async (response) => {
     const status = response?.status;
-    if (status !== 403 && status !== 530) return response;
+    if (status !== 401 && status !== 403 && status !== 530) return response;
     let body = "";
     try {
       body = await response.text();
@@ -337,12 +365,13 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
         "Croli Bridge: Croli 的服务器暂时连不上（HTTP 530）。这是 Croli 那边的故障，不是账号或插件的问题，请过几分钟再试。",
       );
     }
-    if (/\bbanned\b/i.test(body)) {
+    // 封禁一律回 403：401 会让 Magpie 以为只是登录过期，催用户白白重新登录。
+    if (isAccountBanned(status, body)) {
       return upstreamError(
         403,
         "authentication_error",
         "CROLI_ACCOUNT_BANNED",
-        "Croli Bridge: 这个 Croli 账号已被 Croli 封禁（User has been banned），插件无法解除。请联系 Croli 官方处理；换一个账号登录可以继续使用。",
+        `Croli Bridge: ${ACCOUNT_BANNED_MESSAGE}`,
       );
     }
     const headers = new Headers(response.headers);
@@ -496,17 +525,20 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
     if (wait > 0) await sleep(wait, signal);
   };
 
+  const isChatRequest = (input) => {
+    try {
+      const address = String(input instanceof Request ? input.url : input);
+      return /\/chat\/completions(?:\?|$)/.test(address);
+    } catch {
+      return false;
+    }
+  };
+
   // 流式请求默认不带用量；加上 include_usage 后 Magpie 才能统计 token。
   const withStreamUsage = (input, init) => {
     if (!option("stream_usage", true)) return init;
     if (typeof init?.body !== "string") return init;
-    let address = "";
-    try {
-      address = String(input instanceof Request ? input.url : input);
-    } catch {
-      return init;
-    }
-    if (!/\/chat\/completions(?:\?|$)/.test(address)) return init;
+    if (!isChatRequest(input)) return init;
     try {
       const payload = JSON.parse(init.body);
       if (payload?.stream !== true) return init;
@@ -653,37 +685,38 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
       action: "领取每日首次对话奖励",
       failureLabel: "每日首次对话奖励失败",
       run: (account) =>
-        firstChatCroliAccount(account.accessToken, checkinOptions(signal)),
+        firstChatCroliAccount(account.accessToken, {
+          ...checkinOptions(signal),
+          chatted: chattedToday(account.uid || "unknown"),
+        }),
     });
 
-  const combineDailyResults = (checkin, firstChat) => {
-    const results = [checkin, firstChat].filter(Boolean);
-    const credit = results.reduce(
-      (sum, result) =>
-        sum + (Number.isFinite(Number(result?.credit)) ? Number(result.credit) : 0),
-      0,
-    );
-    const hasClaimed = results.some((result) => result?.outcome === "claimed");
-    const hasFailed = results.some((result) => result?.outcome === "failed");
-    return {
-      outcome: hasClaimed ? "claimed" : hasFailed ? "failed" : "done",
-      ...(credit > 0 ? { credit } : {}),
-      ...(checkin?.streak !== undefined ? { streak: checkin.streak } : {}),
-      message: results
-        .map((result) => String(result?.message ?? "").trim())
-        .filter(Boolean)
-        .join("；"),
-    };
+  // 首聊奖励只在今天真的聊完过一次之后才去领：没聊过就上报“完成了一次对话”
+  // 是谎报，也可能连累账号。
+  const chattedToday = (uid) => lastChatDay.get(uid) === dayKey(now());
+
+  const claimFirstChat = (auth, uid) => {
+    if (!autoFirstChat()) return;
+    const at = now();
+    const next = firstChatNext.get(uid);
+    if (next?.day === dayKey(at) && at < next.at) return;
+    firstChatNext.set(uid, { day: dayKey(at), at: at + AUTO_DAILY_RETRY_MS });
+    void firstChatForAuth(auth)
+      .then((result) => {
+        if (result?.outcome === "failed") return;
+        firstChatNext.set(uid, { day: dayKey(at), at: at + AUTO_DAILY_OK_MS });
+      })
+      .catch(() => {});
   };
 
-  const dailyForAuth = async (auth, signal) => {
-    const checkin = await checkinForAuth(auth, signal);
-    if (!autoFirstChat()) return checkin;
-    if (checkin.outcome === "failed" && /没有保存 Croli 网页登录令牌/.test(checkin.message)) {
-      return checkin;
-    }
-    const firstChat = await firstChatForAuth(auth, signal);
-    return combineDailyResults(checkin, firstChat);
+  const watchConversation = (auth, input, response) => {
+    const account = accountFromAuth(auth);
+    if (!account?.accessToken || !isChatRequest(input)) return response;
+    const uid = account.uid || "unknown";
+    return onConversationDone(response, () => {
+      lastChatDay.set(uid, dayKey(now()));
+      claimFirstChat(auth, uid);
+    });
   };
 
   // Magpie 自己的每日签到开关默认是关的，所以插件自己签：
@@ -704,7 +737,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
     const at = now();
     if (at < (autoDailyNext.get(uid) ?? 0)) return;
     autoDailyNext.set(uid, at + AUTO_DAILY_RETRY_MS);
-    void dailyForAuth(auth)
+    void checkinForAuth(auth)
       .then((result) => {
         if (result?.outcome !== "failed") {
           autoDailyNext.set(uid, at + AUTO_DAILY_OK_MS);
@@ -715,6 +748,9 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
       })
       .catch(() => {});
   };
+
+  const finishRequest = async (auth, input, response) =>
+    watchConversation(auth, input, await noteRateLimit(auth, response));
 
   const cloudForAuth = async (auth, extra = {}) => {
     const account = accountFromAuth(auth);
@@ -977,7 +1013,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
           key: "auto_first_chat",
           label: "自动领取每日首次对话",
           description:
-            "每日签到后，按 Croli 客户端协议为每个账号上报一次 agent_turn_completed，领取 200 积分。",
+            "当天通过插件真正聊完一次后，自动领取 200 积分；没聊过不会上报。",
           default: true,
           placement: "top",
         },
@@ -1176,8 +1212,9 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
                   cacheUntil = 0;
                   try {
                     const cloud = await cloudForAuth(auth);
-                    return noteRateLimit(
+                    return finishRequest(
                       auth,
+                      input,
                       await cloudFetch(
                         input,
                         init,
@@ -1189,15 +1226,16 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
                     return explainUpstream(response);
                   }
                 }
-                return noteRateLimit(auth, response);
+                return finishRequest(auth, input, response);
               } catch (error) {
                 cachedConnection = null;
                 cachedConnectionUid = "";
                 cacheUntil = 0;
                 try {
                   const cloud = await cloudForAuth(auth);
-                  return noteRateLimit(
+                  return finishRequest(
                     auth,
+                    input,
                     await cloudFetch(
                       input,
                       init,
@@ -1248,8 +1286,9 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
             } catch {
               // 连接缓存失效时继续用 loader 创建时的连接；真正失败会在请求里报出来。
             }
-            return noteRateLimit(
+            return finishRequest(
               auth,
+              input,
               await cloudFetch(input, init, current, cloudFetchOptions(auth)),
             );
           },
@@ -1336,7 +1375,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
       },
       async checkin(getAuth) {
         const auth = await getAuth();
-        return dailyForAuth(auth);
+        return checkinForAuth(auth);
       },
       async action(getAuth, _provider, { id, signal } = {}) {
         if (id !== "checkin" && id !== "first-chat") {
@@ -1361,8 +1400,7 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
     provider: {
       id: PROVIDER,
       async models(_provider, { auth } = {}) {
-        const fallback = staticModels();
-        if (!auth) return fallback;
+        if (!auth) return staticModels();
         autoDaily(auth);
         const connection = await connectionForAuth(auth);
         if (connection) {
@@ -1381,12 +1419,13 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
 
         try {
           const cloud = await cloudForAuth(auth);
-          const cloudModels = cloud.models?.length
-            ? liveModels(cloud.models, option, cloud.baseURL)
-            : staticModels(cloud.baseURL);
-          return cloudModels;
-        } catch {
-          return {};
+          return liveModels(cloud.models ?? [], option, cloud.baseURL);
+        } catch (error) {
+          // 不能交回空列表：Magpie 会当真，把已选的模型全部撤掉。
+          return fallbackModels(
+            accountFromAuth(auth)?.accessToken ? CLOUD_BASE : DEFAULT_BASE,
+            error?.message ?? error,
+          );
         }
       },
     },
@@ -1398,7 +1437,6 @@ export const createCroliProviderHooks = async (ctx = {}, options = {}) => {
 export const _internal = {
   DEFAULT_BASE,
   PROVIDER,
-  STABLE_MODELS,
   creditWindows,
   liveModels,
   staticModels,

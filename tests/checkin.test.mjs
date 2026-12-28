@@ -277,7 +277,7 @@ test("an already-claimed first-chat task is done without reporting an event", as
     );
   };
 
-  const result = await firstChatCroliAccount("first-chat-token", {
+  const result = await firstChatCroliAccount("first-chat-token", { chatted: true,
     fetchImpl,
     env: {},
   });
@@ -316,7 +316,7 @@ test("reports agent_turn_completed and reads the 200-credit grant back", async (
     );
   };
 
-  const result = await firstChatCroliAccount("first-chat-token", {
+  const result = await firstChatCroliAccount("first-chat-token", { chatted: true,
     fetchImpl,
     env: {},
   });
@@ -342,7 +342,7 @@ test("stops at pending verification when Croli has not granted the first-chat re
     return jsonResponse(firstChatHome());
   };
 
-  const result = await firstChatCroliAccount("first-chat-token", {
+  const result = await firstChatCroliAccount("first-chat-token", { chatted: true,
     fetchImpl,
     env: {},
   });
@@ -363,7 +363,7 @@ test("does not report a 2xx first-chat event as claimed when the task stays open
     return jsonResponse(firstChatHome());
   };
 
-  const result = await firstChatCroliAccount("first-chat-token", {
+  const result = await firstChatCroliAccount("first-chat-token", { chatted: true,
     fetchImpl,
     env: {},
   });

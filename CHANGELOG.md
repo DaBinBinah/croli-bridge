@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.11
+
+- Models no longer disappear when Croli is down, the network drops or the free pool has no key for a moment. The plugin used to hand Magpie an empty list; it now says the list could not be fetched, so Magpie keeps the last one.
+- "账号已被封禁" is shown only when Croli says the account itself is banned. A refusal of one model or plan, or a firewall's block of an IP address, keeps Croli's own words. A ban answered with HTTP 401, or during device registration, is now recognized too.
+- Model details corrected: real context windows (about 1M for the main models, where the plugin said 200K), `claude-sonnet-5` in the built-in list instead of `claude-sonnet-5-5`, and `gemini-4-argon` marked as text-only. For a model the plugin does not know, Magpie looks up its own model library.
+- The daily first-chat reward (+200) is claimed only after a chat has really finished that day. The plugin no longer reports a finished chat at check-in when there was none. This also works with `auto_checkin` off.
+
 ## 0.1.10
 
 - New plugin icon on Magpie's Plugins page.

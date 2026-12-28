@@ -1284,7 +1284,7 @@ test("checkin claims the daily task and exposes a manual card action", async () 
   assert.match(result.message, /签到成功，\+100 积分/);
 });
 
-test("daily check-in also claims the per-account first-chat reward", async () => {
+test("the daily check-in never reports a chat that did not happen", async () => {
   const dirs = tempDirs();
   const sub = "user_daily_rewards";
   const token = accountToken(sub);
@@ -1404,13 +1404,15 @@ test("daily check-in also claims the per-account first-chat reward", async () =>
   const result = await plugin.auth.checkin(async () => auth);
 
   assert.equal(result.outcome, "claimed");
-  assert.equal(result.credit, 300);
+  assert.equal(result.credit, 100);
   assert.equal(result.streak, 4);
   assert.equal(checkinPosted, true);
-  assert.equal(eventPosted, true);
-  assert.equal(eventCalls, 1);
   assert.match(result.message, /签到成功，\+100 积分/);
-  assert.match(result.message, /每日首次对话奖励已领取，\+200 积分/);
+
+  const button = await plugin.auth.action(async () => auth, null, { id: "first-chat" });
+  assert.match(button.message, /还没有通过插件聊过天/);
+  assert.equal(eventPosted, false);
+  assert.equal(eventCalls, 0);
 });
 
 function autoCheckinHarness({
@@ -1542,8 +1544,18 @@ function autoCheckinHarness({
     const plugin = await pluginPromise;
     return plugin.auth.usage(async () => auth);
   };
-  return { state, chat, listModels, usage };
+  const press = async (id) => {
+    const plugin = await pluginPromise;
+    return plugin.auth.action(async () => auth, null, { id });
+  };
+  return { state, chat, listModels, usage, press };
 }
+
+const answered = () =>
+  new Response('{"choices":[{"message":{"content":"hi"},"finish_reason":"stop"}]}', {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
 
 test("checks in without any chat, as soon as Magpie asks for the models", async () => {
   const { state, listModels } = autoCheckinHarness();
@@ -1551,7 +1563,7 @@ test("checks in without any chat, as soon as Magpie asks for the models", async 
   await listModels();
   assert.equal(state.chats, 0);
   assert.equal(state.checkins, 1);
-  assert.equal(state.events, 1);
+  assert.equal(state.events, 0);
 });
 
 test("keeps checking by itself while Magpie stays open", async () => {
@@ -1571,6 +1583,8 @@ test("keeps checking by itself while Magpie stays open", async () => {
 
 test("the first chat checks in on its own, and later chats do not ask again", async () => {
   const { state, chat } = autoCheckinHarness();
+  state.clock = Date.parse("2026-12-10T01:00:00Z");
+  state.reply = answered;
 
   assert.equal((await chat()).status, 200);
   assert.equal(state.checkins, 1);
@@ -1741,4 +1755,154 @@ test("the usage card keeps the last balance when Croli's credit API hiccups", as
   const stale = await usage();
   assert.equal(stale.balance, "5000 积分");
   assert.equal(stale.error, undefined);
+});
+
+test("the first-chat reward needs a chat that really finished", async () => {
+  const { state, chat } = autoCheckinHarness({ autoCheckin: false });
+
+  await chat();
+  assert.equal(state.events, 0, "an answer with no choices is not a chat");
+  state.reply = () => new Response("oops", { status: 500 });
+  await chat();
+  assert.equal(state.events, 0);
+  state.reply = answered;
+  await chat();
+  assert.equal(state.events, 1);
+  assert.equal(state.checkins, 0);
+});
+
+test("the first-chat reward is looked at again on a new day", async () => {
+  const { state, chat } = autoCheckinHarness({ autoCheckin: false });
+  state.reply = answered;
+  state.clock = Date.parse("2026-12-10T15:50:00Z");
+
+  await chat();
+  const asked = state.asks;
+  state.clock += 5 * 60_000;
+  await chat();
+  assert.equal(state.asks, asked);
+  state.clock += 10 * 60_000; // 北京时间过了零点
+  await chat();
+  assert.ok(state.asks > asked);
+});
+
+test("with auto_first_chat off, only the button claims, and only after a chat", async () => {
+  const { state, chat, press } = autoCheckinHarness({
+    autoCheckin: false,
+    optionValues: { auto_first_chat: false },
+  });
+  state.reply = answered;
+
+  assert.match((await press("first-chat")).message, /还没有通过插件聊过天/);
+  await chat();
+  assert.equal(state.events, 0);
+  assert.match((await press("first-chat")).message, /\+200 积分/);
+  assert.equal(state.events, 1);
+});
+
+test("a ban answered with 401 is a ban, and a model refusal or an IP block is not", async () => {
+  const { state, chat } = autoCheckinHarness({ autoCheckin: false });
+
+  state.reply = () =>
+    new Response('{"error":{"message":"User has been banned"}}', { status: 401 });
+  const banned = await chat();
+  assert.equal(banned.status, 403);
+  assert.equal((await banned.json()).error.code, "CROLI_ACCOUNT_BANNED");
+
+  for (const said of [
+    '{"error":{"message":"User is banned from using this model"}}',
+    "The owner of this website has banned your IP address",
+  ]) {
+    state.reply = () => new Response(said, { status: 403 });
+    const other = await chat();
+    assert.equal(other.status, 403);
+    assert.equal(await other.text(), said);
+  }
+});
+
+const FELL_BACK = Symbol.for("magpie.fellBack");
+const FELL_BACK_WHY = Symbol.for("magpie.fellBackWhy");
+
+test("a failed model list tells Magpie to keep the last one, never an empty list", async () => {
+  const outages = {
+    gateway: async () => new Response("error code: 1033", { status: 530 }),
+    offline: async () => {
+      throw new Error("ECONNRESET");
+    },
+    noKey: async () =>
+      new Response('{"resources":[]}', {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+  };
+  for (const [name, cloudRequest] of Object.entries(outages)) {
+    const dirs = tempDirs();
+    const sub = `user_outage_${name}`;
+    const plugin = await CroliLocalPlugin(
+      { magpie: { option: () => false } },
+      {
+        env: {},
+        magpieConfigDir: dirs.magpie,
+        croliDataDir: dirs.croli,
+        processCandidates: [],
+        deviceKey: makeDeviceKey().b64,
+        cloudRequest,
+        apiRequest: cloudRequest,
+        fetchImpl: async () => {
+          throw new Error("offline");
+        },
+      },
+    );
+    const models = await plugin.provider.models(null, {
+      auth: {
+        access: "",
+        uid: sub,
+        metadata: {
+          croliUserId: sub,
+          croliAccessToken: accountToken(sub),
+          croliExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        },
+      },
+    });
+    assert.ok(Object.keys(models).length >= 5, name);
+    assert.equal(models[FELL_BACK], true, name);
+    assert.ok(models[FELL_BACK_WHY], name);
+  }
+});
+
+test("a fetched model list is not marked as a fallback", async () => {
+  const models = _internal.liveModels(["gpt-6.1-sol"], (_key, fallback) => fallback, BASE);
+  assert.deepEqual(Object.keys(models), ["gpt-6.1-sol"]);
+  assert.equal(models[FELL_BACK], undefined);
+  const empty = _internal.liveModels([], (_key, fallback) => fallback, BASE);
+  assert.equal(empty[FELL_BACK], true);
+});
+
+test("models carry their real windows, and unknown ones claim nothing", () => {
+  const models = _internal.liveModels(
+    [
+      "claude-opus-5.5",
+      "gpt-6.1-sol",
+      "gemini-4-argon",
+      "brand-new-model",
+      { id: "DeepSeek-V4.1-Flash", context_length: 262144 },
+    ],
+    (_key, fallback) => fallback,
+    BASE,
+  );
+  assert.equal(models["claude-opus-5.5"].limit.context, 1_000_000);
+  assert.deepEqual(models["gpt-6.1-sol"].limit, {
+    context: 1_050_000,
+    input: 922_000,
+    output: 64000,
+  });
+  assert.equal(models["DeepSeek-V4.1-Flash"].limit.context, 262144);
+  assert.equal(models["gemini-4-argon"].name, "Gemini 4 Argon");
+  assert.equal(models["gemini-4-argon"].capabilities.input.image, false);
+  assert.equal(models["gemini-4-argon"].capabilities.attachment, false);
+  assert.equal(models["claude-opus-5.5"].capabilities.input.image, true);
+  assert.equal(models["brand-new-model"].limit.context, 0);
+  assert.equal(models["brand-new-model"].capabilities.input.image, undefined);
+  assert.ok(_internal.staticModels()["claude-sonnet-5"]);
+  assert.equal(_internal.staticModels()["claude-sonnet-5-5"], undefined);
 });
